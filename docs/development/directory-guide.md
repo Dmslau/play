@@ -9,8 +9,10 @@ Coda/
 ├── Sources/                 应用源码与内部模块
 │   ├── Coda/                Mac 与 iOS 共用的主要功能
 │   │   ├── CodaApp.swift    Mac 应用场景及生命周期
-│   │   ├── Core/            音乐接口、播放、存储及同步
-│   │   │   ├── Player/Streaming/  iOS 流媒体与播放接入
+│   │   ├── Core/            插件、平台模型、播放、存储及同步
+│   │   │   ├── Plugins/     插件运行时、安装管理与平台适配
+│   │   │   ├── Decryption/  音频与歌词的统一解密入口
+│   │   │   ├── Player/Streaming/  Mac 与 iOS 共用的流式播放
 │   │   │   └── Player/Lyrics/     歌词解析、同步及高亮
 │   │   ├── Features/        页面、播放器与导航界面
 │   │   ├── DesignSystem/    颜色、字体、间距与通用组件
@@ -19,13 +21,13 @@ Coda/
 │   ├── iOS&iPadOS/          iPhone 与 iPad 共用的应用入口
 │   │   └── Config/          iOS 和 iPadOS 构建、权限及测试配置
 │   ├── MacOS/               Mac 可执行程序入口
-│   └── CodaObjC/            Objective-C 异常捕获辅助模块
 ├── ios/                     iPhone 与 iPad 工程
 │   ├── CodaIOS/             iOS 图标和资源
 │   ├── CodaIOSUITests/      iOS 界面自动化测试源码
 │   ├── CodaIOS.xcworkspace/ Xcode 工作区，日常打开此入口
 │   ├── CodaIOS.xcodeproj/   Xcode 工程
 │   └── project.yml         XcodeGen 工程生成配置
+├── PluginSDK/               插件开发说明书、类型定义与示例插件
 ├── Archive/                 已下线功能的归档代码，不参与构建
 ├── Config/                  跨平台产品身份配置
 ├── Scripts/                 构建、安装、资源获取和发布脚本
@@ -40,7 +42,7 @@ Coda/
 │   ├── archive/            历史调研和检查报告
 │   └── assets/             文档图片及截图
 ├── ThirdPartyNotices/       第三方代码来源、版权及许可证
-├── design/                  图标方案等设计源文件
+├── site/                    项目网站（GitHub Pages）
 ├── AppIcon.icon/            Mac 图标源资源
 ├── .github/                 持续集成与发布流程
 ├── .build/                  自动生成的 Swift 编译缓存与 Mac 应用包
@@ -55,9 +57,12 @@ Coda/
 
 | 工作内容 | 主要位置 |
 |---|---|
-| 登录、音乐平台 API 与请求协议 | `Sources/Coda/Core/API` |
+| 插件运行时、宿主 API、插件安装 | `Sources/Coda/Core/Plugins`、`PluginSDK` |
+| 平台协议、呈现模型、聚合搜索、歌词来源 | `Sources/Coda/Core/API/Shared` |
+| 具体平台的接口与签名 | 单独的 `coda-plugins` 仓库 |
+| 音频与歌词解密 | `Sources/Coda/Core/Decryption` |
 | 播放队列、音频引擎与歌词时序 | `Sources/Coda/Core/Player` |
-| iOS 流媒体实现与回归测试 | `Sources/Coda/Core/Player/Streaming`、`Scripts/test-streaming-playback.sh` |
+| 流式播放实现与回归测试 | `Sources/Coda/Core/Player/Streaming`、`Scripts/test-streaming-playback.sh` |
 | 歌词解析、同步和逐字高亮 | `Sources/Coda/Core/Player/Lyrics` |
 | 账号、下载、缓存及偏好存储 | `Sources/Coda/Core/Storage` |
 | 设备间资料同步 | `Sources/Coda/Core/Sync` |
@@ -113,4 +118,4 @@ iOS 使用 Xcode 打开 `ios/CodaIOS.xcworkspace`，选择 `CodaIOS`。iPad 的�
 - `.build` 是可重新生成的构建缓存；`dist/validation` 保存本次验证证据，需要留存时先备份。二者都不作为源码提交。
 - `ThirdPartyNotices`、许可证文件和 `Package.resolved` 保存工程依赖及来源记录。
 
-更多信息见 [迁移说明](coda-migration.md)、[验证与安装记录](validation.md) 和 [发布准备](../release/README.md)。
+更多信息见 [迁移说明](../archive/coda-migration.md)、[验证与安装记录](../archive/validation.md) 和 [发布准备](../release/README.md)。

@@ -1,4 +1,3 @@
-#if os(iOS) || CODA_STREAMING_TESTS
 //
 //  Created by Dimitrios Chatzieleftheriou on 27/05/2020.
 //  Copyright © 2020 Decimal. All rights reserved.
@@ -34,7 +33,13 @@ let fileTypesFromMimeType: [String: AudioFileTypeID] =
         "video/3gpp": kAudioFile3GPType,
         "audio/3gp2": kAudioFile3GP2Type,
         "video/3gp2": kAudioFile3GP2Type,
-        "audio/flac": kAudioFileFLACType
+        "audio/flac": kAudioFileFLACType,
+        "audio/x-flac": kAudioFileFLACType,
+        "audio/x-mpeg": kAudioFileMP3Type,
+        "audio/x-mp3": kAudioFileMP3Type,
+        "audio/x-aac": kAudioFileAAC_ADTSType,
+        "audio/ogg": oggFileType,
+        "application/ogg": oggFileType,
     ]
 
 /// Method that converts mime type to AudioFileTypeID
@@ -44,6 +49,9 @@ func audioFileType(mimeType: String) -> AudioFileTypeID {
     guard let fileType = fileTypesFromMimeType[mimeType] else { return 0 }
     return fileType
 }
+
+/// Ogg ('Oggf'): the system reads it, but the SDK names no constant for it.
+let oggFileType: AudioFileTypeID = 0x4F67_6766
 
 /// mapping from file extension to `AudioFileTypeID`
 let fileTypesFromFileExtension: [String: AudioFileTypeID] =
@@ -59,10 +67,12 @@ let fileTypesFromFileExtension: [String: AudioFileTypeID] =
         "ac3": kAudioFileAC3Type,
         "3gp": kAudioFile3GPType,
         "flac": kAudioFileFLACType,
+        "ogg": oggFileType,
+        "oga": oggFileType,
+        "opus": oggFileType,
     ]
 
 func audioFileType(fileExtension: String) -> AudioFileTypeID {
     guard let fileType = fileTypesFromFileExtension[fileExtension] else { return 0 }
     return fileType
 }
-#endif

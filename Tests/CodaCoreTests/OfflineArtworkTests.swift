@@ -102,6 +102,34 @@ struct OfflineArtworkTests {
         try (data ?? png).write(to: root.appendingPathComponent(key))
     }
 
+    @Test func qqOfflineArtworkIsFoundAtEveryTier() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("coda-art-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let metadata = OfflineMetadataStore(directory: root)
+        let picUrl = try #require(URL(string: "https://y.gtimg.cn/music/photo_new/T002R300x300M000fixture.jpg"))
+        try await metadata.saveArtwork(png, url: picUrl, scope: "test")
+        for size in [96, 384, 1536] {
+            let tier = try #require(picUrl.absoluteString.resizedImageURL(size))
+            #expect(await metadata.artwork(url: tier.imageSourceURL, scope: "test") == png)
+        }
+    }
+
+    @Test func qqArtworkSavedUnderTheTrackTierMovesToTheSharedKey() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("coda-art-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let metadata = OfflineMetadataStore(directory: root)
+        let picUrl = try #require(URL(string: "https://y.gtimg.cn/music/photo_new/T002R300x300M000fixture.jpg"))
+        // The key used before tiers were folded together: the track's own URL.
+        let folder = root.appendingPathComponent(OfflineMetadataStore.key("test"))
+        let legacy = folder.appendingPathComponent("art-" + OfflineMetadataStore.key(picUrl.absoluteString))
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try png.write(to: legacy)
+        let row = try #require(picUrl.absoluteString.resizedImageURL(96))
+        #expect(await metadata.artwork(url: row.imageSourceURL, scope: "test") == nil)
+        #expect(await metadata.artwork(url: picUrl, scope: "test") == png)
+        #expect(await metadata.artwork(url: row.imageSourceURL, scope: "test") == png)
+    }
+
     @Test(arguments: [96, 128, 160, 512, 1024])
     func coldOfflineDetailUsesPreviouslyCachedSize(size: Int) async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("coda-art-\(UUID())")

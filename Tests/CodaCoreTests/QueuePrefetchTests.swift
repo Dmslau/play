@@ -184,6 +184,36 @@ struct QueuePrefetchTests {
         #expect(log.resolved == [2, 3])
     }
 
+    /// An encrypted song resolves to its decrypted copy on disk: the cache
+    /// keeps a copy of that file without a transfer, and the original stays.
+    @Test func aDecryptedLocalCopyIsKeptWithoutATransfer() async throws {
+        let fixture = try OfflineAudioFixture(), (cache, directory) = makeCache(), log = Log()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let decrypted = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).flac")
+        try fixture.data.write(to: decrypted)
+        defer { try? FileManager.default.removeItem(at: decrypted) }
+        let prefetcher = QueuePrefetcher(
+            cache: cache, cacheLimitMB: { 500 }, isDownloaded: { _ in false },
+            resolver: { track, _ in
+                log.resolved(track.id)
+                return .init(url: decrypted, servedQuality: "lossless", byteCount: Int64(fixture.data.count),
+                             fileExtension: "flac", cacheSource: .external("自定义音源"))
+            },
+            download: { _ in
+                Issue.record("a local copy must not be downloaded")
+                throw URLError(.badURL)
+            },
+            completion: { track in log.kept(track.id) })
+
+        prefetcher.update(try request([1, 2]))
+        try await waitForPrefetch { prefetcher.completedTrackIDs == [2] }
+
+        let entry = try #require(try await cache.entry(for: 2, requestedQuality: "exhigh"))
+        #expect(entry.fileURL.pathExtension == "flac" && entry.metadata.servedQuality == "lossless")
+        #expect(try Data(contentsOf: entry.fileURL) == fixture.data)
+        #expect(FileManager.default.fileExists(atPath: decrypted.path))
+    }
+
     @Test func skipsDownloadedCachedAndPendingSongsAndRevisitsAfterCancellation() async throws {
         let fixture = try OfflineAudioFixture(), (cache, directory) = makeCache(), log = Log()
         let server = try await AudioFixtureServer(fixture: fixture, mode: .sequential)
@@ -231,6 +261,63 @@ struct QueuePrefetchTests {
 
         #expect(prefetcher.completedTrackIDs.isEmpty)
         #expect(try await cache.usage() == .zero)
+    }
+
+    /// A pause or a seek ends the worker, not the sources' answer in hand:
+    /// the window picks it up again instead of asking for the song twice.
+    @Test func aRestartReusesTheAnswerInFlight() async throws {
+        let fixture = try OfflineAudioFixture(), (cache, directory) = makeCache(), log = Log()
+        let server = try await AudioFixtureServer(fixture: fixture, mode: .sequential)
+        defer { server.stop(); try? FileManager.default.removeItem(at: directory) }
+        let prefetcher = QueuePrefetcher(
+            cache: cache, cacheLimitMB: { 500 }, isDownloaded: { _ in false },
+            resolver: { track, _ in
+                log.resolved(track.id)
+                try await Task.sleep(for: .milliseconds(150))
+                return .init(url: server.url, servedQuality: "exhigh", byteCount: Int64(fixture.data.count),
+                             fileExtension: "mp3")
+            },
+            completion: { track in log.kept(track.id) })
+
+        prefetcher.update(try request([1, 2, 3]))
+        try await waitForPrefetch { log.resolved == [2] }
+        prefetcher.update(nil)
+        prefetcher.update(try request([1, 2, 3]))
+        try await waitForPrefetch { prefetcher.completedTrackIDs == [2, 3] }
+        #expect(log.resolved == [2, 3])
+    }
+
+    /// A song no source can prefetch is not asked for again on every restart.
+    @Test func aSongWithoutASourceIsNotAskedForAgainSoon() async throws {
+        let (cache, directory) = makeCache(), log = Log()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let prefetcher = QueuePrefetcher(
+            cache: cache, cacheLimitMB: { 500 }, isDownloaded: { _ in false },
+            resolver: { track, _ in log.resolved(track.id); return nil },
+            completion: { track in log.kept(track.id) })
+
+        prefetcher.update(try request([1, 2]))
+        try await waitForPrefetch { log.resolved == [2] }
+        prefetcher.update(nil)
+        prefetcher.update(try request([1, 2]))
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(log.resolved == [2])
+    }
+
+    /// Buffering holds the window: nothing starts, and the release goes on
+    /// where it stood.
+    @Test func bufferingHoldsTheWindow() async throws {
+        let fixture = try OfflineAudioFixture(), (cache, directory) = makeCache(), log = Log()
+        let server = try await AudioFixtureServer(fixture: fixture, mode: .sequential)
+        defer { server.stop(); try? FileManager.default.removeItem(at: directory) }
+        let prefetcher = prefetcher(cache: cache, server: server, fixture: fixture, log: log)
+
+        prefetcher.update(try request([1, 2, 3]), held: true)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(log.resolved.isEmpty)
+        prefetcher.update(try request([1, 2, 3]))
+        try await waitForPrefetch { prefetcher.completedTrackIDs == [2, 3] }
+        #expect(log.resolved == [2, 3])
     }
 
     @Test func replacingTheQueueDropsTheTransferInFlight() async throws {

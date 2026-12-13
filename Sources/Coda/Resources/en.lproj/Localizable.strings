@@ -79,6 +79,7 @@
 "全部" = "All";
 "精品歌单" = "Curated";
 "官方" = "Official";
+"自定义" = "Custom";
 "华语" = "Chinese";
 "流行" = "Pop";
 "摇滚" = "Rock";
@@ -136,6 +137,9 @@
 "%lld 首 · %@ 次播放 · 更新于 %@" = "%lld songs · %@ plays · Updated %@";
 "%lld 首 · %@ · %@" = "%lld songs · %@ · %@";
 "%lld 首歌曲 · %lld 张专辑" = "%lld songs · %lld albums";
+"%lld 首歌曲 · %@ 次播放" = "%lld songs · %@ plays";
+"%lld 首歌曲" = "%lld songs";
+"%lld 首热门歌曲" = "%lld top songs";
 "播放全部" = "Play All";
 "已收藏" = "Saved";
 "收藏" = "Save";
@@ -220,10 +224,21 @@
 /* Settings */
 "音质" = "Audio Quality";
 "标准" = "Standard";
-"较高" = "Higher";
-"极高" = "Extreme";
+"较高" = "High";
+"极高" = "Very High";
 "无损" = "Lossless";
-"高解析" = "Hi-Res";
+"母带" = "Master";
+"全景声" = "Spatial Audio";
+"高清臻音" = "Enhanced";
+"最高" = "Highest";
+/* A platform's own name for a tier, beside the unified name */
+"%@（%@）" = "%1$@ (%2$@)";
+"超清母带" = "Ultra Master";
+"沉浸环绕声" = "Immersive Surround";
+"蝰蛇超清" = "Viper Clear";
+"蝰蛇全景声" = "Viper Atmos";
+"杜比全景声" = "Dolby Atmos";
+"臻品全景声" = "Premium Spatial";
 "无损与 Hi-Res 需要黑胶 VIP，未开通时自动回落到可用音质" = "Lossless and Hi-Res require VIP; falls back automatically otherwise";
 "外观" = "Appearance";
 "主题" = "Theme";
@@ -497,12 +512,25 @@
 "摇一摇切换横竖屏" = "Shake to Rotate";
 "开启系统竖排方向锁定时也可切换" = "Works even when Portrait Orientation Lock is on";
 "无法切换播放方式，请稍后重试" = "Couldn't change the playback mode. Try again later.";
-"在设备间接续播放，同步设置。开启后请选择 iCloud Drive 中的文件夹，各设备选同一个" = "Continue playback and sync settings across devices. After turning this on, choose a folder in iCloud Drive — the same one on every device.";
+"在设备间接续播放和同步设置。开启后请选择 iCloud Drive 中的文件夹，各设备选同一个" = "Continue playback and sync settings across devices. After turning this on, choose a folder in iCloud Drive — the same one on every device.";
+"同步账号" = "Sync Accounts";
+"同步插件" = "Sync Plugins";
+"在一台设备上登录或退出，其他设备会跟着改变。关闭只影响本机：账号保持登录，本机上传的登录信息会从 iCloud 移除" = "Signing in or out on one device changes the others too. Turning this off affects only this device: it stays signed in, and the sign-in details it uploaded are removed from iCloud.";
+"在一台设备上安装、卸载或停用，其他设备会跟着改变。关闭只影响本机：已安装的插件会保留" = "Installing, uninstalling or disabling on one device changes the others too. Turning this off affects only this device: installed plugins stay.";
+"立即上传" = "Upload Now";
+"立即同步" = "Sync Now";
+"已上传到 iCloud" = "Uploaded to iCloud";
+"同步完成" = "Sync complete";
+"同步未完成，请稍后再试" = "Sync did not finish. Try again later.";
+"只能选择一个同步文件夹，请重新选择" = "Choose only one sync folder, then try again.";
+"同步文件夹：%@" = "Sync folder: %@";
+"上次同步：%@" = "Last synced: %@";
+"更换" = "Change";
+"启用同步的插件（%lld）" = "Enable Synced Plugins (%lld)";
+"启用其他设备同步的插件？" = "Enable plugins from your other devices?";
+"你在其他设备上启用过这些插件。以后在其他设备上启用的插件和更新，也会在本机自动启用。插件的权限可在插件页查看。" = "You enabled these plugins on another device. From now on, plugins and updates you enable there are enabled here automatically. Their permissions are listed on the plugins page.";
 "登录同步" = "Sync Sign-in";
 "重新连接" = "Reconnect";
-"以%@登录" = "Sign in as %@";
-"在已连接的设备间同步登录状态" = "Sync sign-in across connected devices.";
-"允许已连接的设备登录此账号，登录信息以同步密码加密" = "Allow connected devices to sign in to this account. Sign-in details are encrypted with your sync password.";
 "设置同步密码" = "Set Sync Password";
 "输入同步密码" = "Enter Sync Password";
 "重设同步密码" = "Reset Sync Password";
@@ -510,7 +538,6 @@
 "同步密码" = "Sync Password";
 "再次输入" = "Confirm";
 "保存" = "Save";
-"解锁" = "Unlock";
 "登录信息会用此密码加密。其他设备需输入同一密码才能登录。" = "Sign-in details are encrypted with this password. Other devices need the same password to sign in.";
 "输入在其他设备上设置的同步密码。" = "Enter the sync password you set on another device.";
 "需要输入同步密码" = "Sync password required";
@@ -522,7 +549,7 @@
 "等待 iCloud 下载" = "Waiting for iCloud download";
 "同步数据损坏" = "Sync data is damaged";
 "同步数据需要更新版本的 Coda" = "Sync data requires a newer version of Coda";
-"接续需要登录同一网易云账号" = "Sign in to the same NetEase account to continue playback";
+"接续需要登录同一账号" = "Sign in to the same account to continue playback";
 "iCloud 账号已更改" = "iCloud account changed";
 
 "近期热播" = "Recently Trending";
@@ -565,9 +592,8 @@
 "版本发布" = "Releases";
 "开源" = "Open Source";
 "开源许可与致谢" = "Open Source Licenses & Acknowledgements";
-"Coda 以 GNU AGPL v3.0 开源，使用并参考了多个开源项目。" = "Coda is open source under the GNU AGPL v3.0. It uses and references several open-source projects.";
+"Coda 是开源的第三方音乐播放器，以 GNU AGPL v3.0 发布，使用并参考了多个开源项目。内容版权归原权利人所有。" = "Coda is an open-source third-party music player released under the GNU AGPL v3.0. It uses and references several open-source projects. All content rights belong to their respective owners.";
 "免责声明" = "Disclaimer";
-"Coda 是非官方的第三方客户端，与各音乐平台无关。音乐内容与数据均来自当前选择的音乐平台，版权归原权利人所有。" = "Coda is an unofficial third-party client and is not affiliated with any music platform. Music and data come from the currently selected platform; all rights belong to their respective owners.";
 "许可证" = "Licenses";
 "LGPL 引用的通用条款" = "General terms referenced by the LGPL";
 "第三方声明" = "Third-Party Notices";
@@ -600,6 +626,9 @@
 "已打开歌单与平台曲库目录的本地副本，用于加快加载和离线浏览。删除后联网时重新获取。" = "Local copies of opened playlists and platform catalogs, for faster loading and offline browsing. Fetched again when online.";
 "系统保存的接口响应。删除后部分页面首次加载会稍慢。" = "Server responses saved by the system. Some pages may load more slowly the first time after deleting.";
 "自动混音为播放过的歌曲计算的节拍与响度分析。删除后在需要时重新分析。" = "Beat and loudness analysis AutoMix computed for played songs. Re-analyzed when needed.";
+"混音中" = "Mixing";
+"自动混音中" = "AutoMix Active";
+"正在过渡到%@，%lld%%" = "Transitioning to %1$@, %2$lld%%";
 "已停用的增强过渡曾下载的模型文件，可放心删除。" = "Model files downloaded for the retired enhanced transitions. Safe to delete.";
 "播放过渡采样、调试记录与登录诊断，仅用于排查问题。" = "Transition captures, debug traces, and sign-in diagnostics, used only for troubleshooting.";
 "已下载歌曲的索引、歌词与封面，删除下载时一并移除。" = "Index, lyrics, and artwork for downloaded songs, removed along with the downloads.";
@@ -690,14 +719,12 @@
 "正在上传音乐到%@，请保持应用打开…" = "Uploading music to %@. Keep the app open…";
 
 /* Downloads from custom sources */
-"请先在设置中导入并启用自定义音源" = "Import and enable a custom source in Settings first";
 "音源返回的音频格式不支持下载" = "The custom source returned an audio format that can’t be downloaded";
 "音源未提供文件大小" = "The custom source did not report the file size";
 "自定义音源未能提供此歌曲：%@" = "Custom sources couldn’t provide this song: %@";
 "下载说明" = "About Downloads";
 "同意并下载" = "Agree and Download";
-"Coda 不内置、不提供也不推荐任何音源，下载的音频只来自你自行导入的自定义音源。歌曲版权归权利人所有，下载内容仅供个人学习和欣赏，请勿传播；音源的合法性由你自行负责。" = "Coda includes, provides and recommends no sources; downloaded audio comes only from custom sources you import yourself. Songs belong to their rights holders. Downloads are for personal study and enjoyment only; do not redistribute them. You are responsible for the legality of your sources.";
-"Coda 不提供、也不推荐任何音源，导入的脚本及其访问的服务由你自行选择并承担责任，请遵守所在地法律法规。下载功能只使用这里启用的音源，下载内容仅供个人学习和欣赏，请勿传播。" = "Coda provides and recommends no sources. You choose, and are responsible for, the scripts you import and the services they reach; follow the laws where you live. Downloads use only the sources enabled here, for personal study and enjoyment only; do not redistribute them.";
+"歌曲版权归权利人所有，下载内容仅供个人学习和欣赏，请勿传播。" = "Songs belong to their rights holders. Downloads are for personal study and enjoyment only; do not redistribute them.";
 
 // Landscape Cover Flow
 "云盘" = "Cloud";
@@ -770,3 +797,32 @@
 "请求过于频繁，请稍后重试" = "Too many requests. Please retry later.";
 "音源服务器出错，请稍后重试" = "The source server had an error. Please retry later.";
 "返回的不是音频，请更换音源" = "The source didn’t return audio. Try another source.";
+"无内容" = "No Content";
+"登录 Coda" = "Sign In to Coda";
+"通用" = "General";
+"自定义源管理" = "Custom Sources";
+"插件" = "Plugins";
+"iCloud 同步" = "iCloud Sync";
+"运行日志" = "Run Log";
+"已开启" = "On";
+"已关闭" = "Off";
+"需要处理" = "Needs Attention";
+
+/* 歌词页自动隐藏 / GitHub 音源仓库订阅 */
+"关闭歌词页无操作3s后隐藏UI" = "Disable 3s Auto-Hide on the Lyrics Page";
+"开启后播放控件常显，点击歌词空白也不再切换显示" = "When on, the playback controls stay visible and tapping blank lyrics no longer toggles them";
+"关掉这个开关即恢复默认：停留在歌词页且正在播放时，3 秒无操作自动隐藏播放控件" = "Turn this off to restore the default: while playing on the lyrics page, the controls hide after 3 seconds without interaction";
+"GitHub 音源仓库订阅" = "GitHub Source Repositories";
+"添加 GitHub 仓库" = "Add GitHub Repository";
+"从 GitHub 仓库导入" = "Import from GitHub Repository";
+"从所有已订阅的 GitHub 仓库重新拉取最新脚本" = "Re-download the latest scripts from every subscribed repository";
+"立即更新音源" = "Update Sources Now";
+"正在更新音源…" = "Updating sources…";
+"上次更新" = "Last Updated";
+"上次更新结果" = "Last Result";
+"输入 GitHub 音源仓库链接，更新时会把仓库里全部 .js 音源文件导入" = "Enter a GitHub source repository link; every .js file in it is imported on update";
+"输入音源脚本的下载地址" = "Enter the download address of a source script";
+"这个仓库已经订阅了" = "This repository is already subscribed";
+"已添加 GitHub 音源仓库订阅" = "GitHub source repository subscribed";
+"取消订阅" = "Unsubscribe";
+"输入一个公开的 GitHub 仓库链接进行订阅。订阅后只保存链接，不会立刻导入；点「立即更新音源」时才会把仓库里全部 .js 音源文件拉取并导入，之后每天启动时自动更新一次。" = "Subscribe to a public GitHub repository by link. Subscribing only stores the link; its .js sources are downloaded when you tap Update Sources Now, then refreshed once a day at launch.";

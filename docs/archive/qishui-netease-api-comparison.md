@@ -1,6 +1,6 @@
 # 汽水音乐接入准备：接口、网易云差异与界面复用
 
-整理日期：2026-10-31。本文保留接入前的源码审计与设计边界；后续首期原生实现及验证情况见 [qishui-integration.md](../development/qishui-integration.md)。
+整理日期：2026-10-31。本文保留接入前的源码审计与设计边界；后续首期原生实现及验证情况见 [qishui-integration.md](native-platforms/qishui-integration.md)。
 
 上游：[guowenye/qishui-api](https://github.com/guowenye/qishui-api)，固定审计提交 [`e409c10fe7441a10d370da7da61d62bbc1e5126c`](https://github.com/guowenye/qishui-api/tree/e409c10fe7441a10d370da7da61d62bbc1e5126c)。以路由模块、请求实现和归一化代码为准，README/OpenAPI 辅助对照。本次没有调用汽水业务服务、扫码或使用账号；下文“上游报告验证”不代表 Kumone 已实测可用。
 
@@ -214,4 +214,4 @@ qishui-api 是独立 Node.js 服务，不是可直接嵌入 Swift 的 SDK，也�
 - [normalizers.js](https://github.com/guowenye/qishui-api/blob/e409c10fe7441a10d370da7da61d62bbc1e5126c/src/normalizers.js)、[routerData.js](https://github.com/guowenye/qishui-api/blob/e409c10fe7441a10d370da7da61d62bbc1e5126c/src/routerData.js)、[lyrics.js](https://github.com/guowenye/qishui-api/blob/e409c10fe7441a10d370da7da61d62bbc1e5126c/src/lyrics.js)：统一模型、分享页与短歌词过滤。
 - [redaction.js](https://github.com/guowenye/qishui-api/blob/e409c10fe7441a10d370da7da61d62bbc1e5126c/src/redaction.js)、[config.js](https://github.com/guowenye/qishui-api/blob/e409c10fe7441a10d370da7da61d62bbc1e5126c/src/config.js)：敏感字段和配置边界。
 - [OpenAPI](https://github.com/guowenye/qishui-api/blob/e409c10fe7441a10d370da7da61d62bbc1e5126c/openapi.json)、[smoke.test.js](https://github.com/guowenye/qishui-api/blob/e409c10fe7441a10d370da7da61d62bbc1e5126c/test/smoke.test.js)：接口声明与模拟响应测试；不是本次实测记录。
-- 本地参照：[music-api-mapping.md](../architecture/music-api-mapping.md)、[music-platforms.md](../architecture/music-platforms.md)、`MusicServiceCatalog.swift`、`PlatformMusicAPI.swift`、`MusicProvider.swift`、`MusicAccountManager.swift`、`Track.swift`、`SongComment.swift`、`PlatformLoginSheet.swift`、`SearchView.swift`。
+- 本地参照：[music-api-mapping.md](native-platforms/music-api-mapping.md)、[music-platforms.md](native-platforms/music-platforms.md)、`MusicServiceCatalog.swift`、`PlatformMusicAPI.swift`、`MusicProvider.swift`、`MusicAccountManager.swift`、`Track.swift`、`SongComment.swift`、`PlatformLoginSheet.swift`、`SearchView.swift`。

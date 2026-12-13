@@ -1,4 +1,3 @@
-#if os(iOS) || CODA_STREAMING_TESTS
 //
 //  Created by Dimitrios Chatzieleftheriou on 09/07/2020.
 //  Copyright © 2020 Decimal. All rights reserved.
@@ -83,4 +82,3 @@ public struct AudioPlayerConfiguration: Equatable {
                                         enableLogs: enableLogs)
     }
 }
-#endif

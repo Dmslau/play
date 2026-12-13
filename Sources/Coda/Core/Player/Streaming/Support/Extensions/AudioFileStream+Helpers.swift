@@ -1,4 +1,3 @@
-#if os(iOS) || CODA_STREAMING_TESTS
 //
 //  Created by Dimitrios Chatzieleftheriou on 12/06/2020.
 //  Copyright © 2020 Decimal. All rights reserved.
@@ -162,4 +161,3 @@ public extension AudioFileStreamPropertyID {
         }
     }
 }
-#endif

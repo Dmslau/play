@@ -24,12 +24,12 @@ struct OfflineAudioFixture {
 
 extension OfflineStore {
     /// Imports bytes the way a finished transfer does: from a whole file.
-    func importFixture(_ data: Data, descriptor: OfflineAudioDescriptor) async throws {
+    func importFixture(_ data: Data, descriptor: OfflineAudioDescriptor, name: String? = nil) async throws {
         let input = FileManager.default.temporaryDirectory
             .appendingPathComponent("coda-import-\(UUID()).\(descriptor.identity.format.rawValue)")
         try data.write(to: input)
         defer { try? FileManager.default.removeItem(at: input) }
-        try await importDownload(at: input, descriptor: descriptor)
+        try await importDownload(at: input, descriptor: descriptor, name: name)
     }
 }
 
@@ -123,6 +123,9 @@ final class AudioFixtureServer: @unchecked Sendable {
         case .mp3: contentType = "audio/mpeg"
         case .m4a: contentType = "audio/mp4"
         case .flac: contentType = "audio/flac"
+        case .aac: contentType = "audio/aac"
+        case .ogg: contentType = "audio/ogg"
+        case .wav: contentType = "audio/wav"
         }
         let etag = mode == .changedETag && count > 1 ? "version-2" : "version-1"
         var header = "HTTP/1.1 \(useRange ? "206 Partial Content" : "200 OK")\r\nContent-Type: \(contentType)\r\nContent-Length: \(length)\r\nETag: \"\(etag)\"\r\nConnection: close\r\n"

@@ -48,14 +48,4 @@ struct MusicMembershipTests {
         let item = try JSONDecoder().decode(MusicAccount.self, from: Data(json.utf8))
         #expect(item.membership == nil)
     }
-
-    @MainActor @Test func isolatedQQMembershipSessionDoesNotPublishLoginChanges() {
-        let observer = NotificationCenter.default.addObserver(forName: .qqLoginDidUpdate, object: nil, queue: nil) { _ in
-            Issue.record("An isolated membership query must not change the active login")
-        }
-        defer { NotificationCenter.default.removeObserver(observer) }
-        let auth = QQMusicAuth(persistsSession: false)
-        auth.importCookies(["uin": "42", "qqmusic_key": "fixture-key"], nickname: "Fixture")
-        #expect(auth.uin == "42")
-    }
 }

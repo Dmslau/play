@@ -1,5 +1,7 @@
 # NetEase client-log protocol
 
+> 2026-12-10 起，应用不再内置音乐平台。`NeteasePlaybackLog.swift` 已从本仓库移除，相应实现位于 `coda-plugins` 仓库的 `netease` 插件。以下为历史版本的记录。
+
 `Sources/Coda/Core/API/NeteasePlaybackLog.swift` adapts the NCBL v3 framing,
 ChaCha20 stream encryption, fixed-modulus key wrapping and multipart upload
 contract from NeteaseCloudMusicApiEnhanced/api-enhanced, commit

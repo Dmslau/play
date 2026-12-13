@@ -8,8 +8,12 @@ import UIKit
 
 /// A listening mode as a square card, drawn like the featured row in the colors
 /// of its mood: its icon above, its name on the shaded lower edge.
-struct ListeningModeCard: View {
+struct ListeningModeCard: View, Equatable {
     enum Status: Equatable { case idle, loading, current(isPlaying: Bool) }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.title == rhs.title && lhs.mode == rhs.mode && lhs.icon == rhs.icon && lhs.status == rhs.status
+    }
 
     static let side: CGFloat = 104
     static let cornerRadius: CGFloat = 18
@@ -29,40 +33,11 @@ struct ListeningModeCard: View {
         let side = Self.side * scale
 
         Button(action: action) {
-            ZStack(alignment: .bottomLeading) {
-                Rectangle()
-                    .fill(.white)
-                    .frame(width: side, height: side)
-                icon
-                    .renderingMode(.template)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 34 * scale, height: 34 * scale)
-                    .padding(11 * scale)
-                    .frame(width: side, height: side, alignment: .topLeading)
-                    .accessibilityHidden(true)
-                Text(title)
-                    .font(.system(size: 14 * scale, weight: .semibold))
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.8)
-                    .multilineTextAlignment(.leading)
-                    .padding(.horizontal, 12 * scale)
-                    .padding(.bottom, 11 * scale)
-            }
-            .overlay(alignment: .topTrailing) { indicator.padding(13 * scale) }
-            .foregroundStyle(.red)
-            .frame(width: side, height: side)
-            .clipShape(shape)
-            .overlay {
-                shape.strokeBorder(.primary.opacity(0.08), lineWidth: 0.5)
-                // Inset, so the ring also reads against a light page.
-                if isCurrent {
-                    RoundedRectangle(cornerRadius: Self.cornerRadius - 3, style: .continuous)
-                        .strokeBorder(.red.opacity(0.9), lineWidth: 1.5)
-                        .padding(3)
-                }
-            }
-            .contentShape(shape)
+            face(side: side, shape: shape)
+                // Outside the flattened face: the spinner is a UIKit view,
+                // which a drawing group cannot draw.
+                .overlay(alignment: .topTrailing) { indicator.padding(13 * scale) }
+                .contentShape(shape)
         }
         #if os(macOS)
         .buttonStyle(InteractiveCardStyle(hoverScale: reduceMotion ? 1 : 1.03,
@@ -78,75 +53,161 @@ struct ListeningModeCard: View {
         .accessibilityAddTraits(isCurrent ? .isSelected : [])
     }
 
+    /// Everything but the playing indicator, drawn as one bitmap. Each card
+    /// otherwise needs three offscreen passes on every frame it moves: the
+    /// rounded clip and the shadows of its icon and name. Dozens of cards
+    /// scrolling at once, many of them under the iPad's blurred sidebar, made
+    /// the shelf drop frames.
+    private func face(side: CGFloat, shape: RoundedRectangle) -> some View {
+        ZStack(alignment: .bottomLeading) {
+            ListeningModeBackdrop.image(of: mode)
+                .resizable()
+                .interpolation(.high)
+                .frame(width: side, height: side)
+            icon
+                .renderingMode(.template)
+                .resizable()
+                .scaledToFit()
+                .frame(width: 34 * scale, height: 34 * scale)
+                .shadow(color: .black.opacity(0.18), radius: 3, y: 1)
+                .padding(11 * scale)
+                .frame(width: side, height: side, alignment: .topLeading)
+                .accessibilityHidden(true)
+            Text(title)
+                .font(.system(size: 14 * scale, weight: .semibold))
+                .lineLimit(2)
+                .minimumScaleFactor(0.8)
+                .multilineTextAlignment(.leading)
+                .shadow(color: .black.opacity(0.25), radius: 3, y: 1)
+                .padding(.horizontal, 12 * scale)
+                .padding(.bottom, 11 * scale)
+        }
+        .foregroundStyle(.white)
+        .frame(width: side, height: side)
+        .clipShape(shape)
+        .overlay {
+            shape.strokeBorder(.primary.opacity(0.08), lineWidth: 0.5)
+            // Inset, so the ring also reads against a light page.
+            if isCurrent {
+                RoundedRectangle(cornerRadius: Self.cornerRadius - 3, style: .continuous)
+                    .strokeBorder(.white.opacity(0.9), lineWidth: 1.5)
+                    .padding(3)
+            }
+        }
+        .drawingGroup()
+    }
+
     @ViewBuilder
     private var indicator: some View {
         switch status {
         case .idle:
             EmptyView()
         case .loading:
-            ProgressView().controlSize(.small).tint(.red)
+            ProgressView().controlSize(.small).tint(.white)
                 #if os(macOS)
                 .colorScheme(.dark)
                 #endif
         case .current(let isPlaying):
-            PlayingIndicator(animating: isPlaying, color: .red)
+            PlayingIndicator(animating: isPlaying, color: .white)
         }
     }
 }
 
-/// Stills of the featured card's color clouds, in each mode's mood. Rendered
-/// once as small bitmaps: no live blur and no moving layers for dozens of cards.
+/// Stills of the featured card's color clouds, in each mode's mood. Drawn once
+/// directly into tiny CoreGraphics bitmaps (microseconds each, no SwiftUI
+/// ImageRenderer or per-card Gaussian blur on the main thread).
 @MainActor
 private enum ListeningModeBackdrop {
-    private static var images: [String: Image] = [:]
+    private struct Key: Hashable {
+        let palette: [UInt32]
+        let turn: Int
+    }
+
+    private static var images: [Key: Image] = [:]
 
     static func image(of mode: String) -> Image {
-        if let image = images[mode] { return image }
-        let renderer = ImageRenderer(content: artwork(ListeningModeMood(mode: mode)))
-        // Edges this soft need few pixels, and rendering them stays instant.
-        renderer.scale = 0.75
-        let image = renderer.cgImage.map { Image(decorative: $0, scale: 0.75) } ?? Image(systemName: "square.fill")
-        images[mode] = image
+        let mood = ListeningModeMood(mode: mode)
+        let key = Key(palette: mood.colorValues, turn: Int(mood.turn))
+        if let image = images[key] { return image }
+        let image = render(mood) ?? Image(systemName: "square.fill")
+        images[key] = image
         return image
     }
 
-    private static func artwork(_ mood: ListeningModeMood) -> some View {
-        let palette = mood.palette
+    private static func render(_ mood: ListeningModeMood) -> Image? {
         let side = ListeningModeCard.side
-        return ZStack {
-            LinearGradient(colors: [palette[0], palette[3]], startPoint: .topLeading, endPoint: .bottomTrailing)
-            ZStack {
-                cloud(palette[1], width: 0.75, height: 0.4, x: 0.28, y: -0.24, degrees: 28)
-                cloud(palette[3], width: 0.8, height: 0.44, x: 0.2, y: 0.22, degrees: -18)
-                cloud(palette[2], width: 0.6, height: 0.17, x: -0.1, y: 0.04, degrees: -24)
-                cloud(palette[0], width: 0.9, height: 0.3, x: -0.2, y: -0.26, degrees: -30)
-            }
-            .frame(width: side, height: side)
-            .rotationEffect(.degrees(mood.turn))
-            // Behind the icon, then behind the name.
-            RadialGradient(colors: [palette[2].opacity(0.35), palette[2].opacity(0)], center: .topLeading,
-                           startRadius: 0, endRadius: side * 0.7)
-            LinearGradient(stops: [.init(color: palette[2].opacity(0), location: 0.4),
-                                   .init(color: palette[2].opacity(0.7), location: 1)],
-                           startPoint: .top, endPoint: .bottom)
+        let scale: CGFloat = 0.75
+        let pixels = Int((side * scale).rounded())
+        let space = CGColorSpaceCreateDeviceRGB()
+        guard pixels > 0,
+              let ctx = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8,
+                                  bytesPerRow: 0, space: space,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.translateBy(x: 0, y: CGFloat(pixels))
+        ctx.scaleBy(x: scale, y: -scale)
+
+        let colors = mood.colorValues.map(rgba)
+        if let base = CGGradient(colorsSpace: space, colors: [colors[0], colors[3]] as CFArray, locations: [0, 1]) {
+            ctx.drawLinearGradient(base, start: .zero, end: CGPoint(x: side, y: side),
+                                   options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
         }
-        .frame(width: side, height: side)
-        .clipped()
+
+        ctx.saveGState()
+        ctx.translateBy(x: side / 2, y: side / 2)
+        ctx.rotate(by: CGFloat(mood.turn * .pi / 180))
+        drawCloud(in: ctx, space: space, color: colors[1], width: 0.75, height: 0.4, x: 0.28, y: -0.24, degrees: 28, side: side)
+        drawCloud(in: ctx, space: space, color: colors[3], width: 0.8, height: 0.44, x: 0.2, y: 0.22, degrees: -18, side: side)
+        drawCloud(in: ctx, space: space, color: colors[2], width: 0.6, height: 0.17, x: -0.1, y: 0.04, degrees: -24, side: side)
+        drawCloud(in: ctx, space: space, color: colors[0], width: 0.9, height: 0.3, x: -0.2, y: -0.26, degrees: -30, side: side)
+        ctx.restoreGState()
+
+        // Behind the icon, then behind the name.
+        if let corner = CGGradient(colorsSpace: space,
+                                   colors: [colors[2].copy(alpha: 0.35)!, colors[2].copy(alpha: 0)!] as CFArray,
+                                   locations: [0, 1]) {
+            ctx.drawRadialGradient(corner, startCenter: .zero, startRadius: 0,
+                                   endCenter: .zero, endRadius: side * 0.7, options: [])
+        }
+        if let bottom = CGGradient(colorsSpace: space,
+                                   colors: [colors[2].copy(alpha: 0)!, colors[2].copy(alpha: 0.7)!] as CFArray,
+                                   locations: [0, 1]) {
+            ctx.drawLinearGradient(bottom, start: CGPoint(x: 0, y: side * 0.4),
+                                   end: CGPoint(x: 0, y: side), options: [.drawsAfterEndLocation])
+        }
+        return ctx.makeImage().map { Image(decorative: $0, scale: scale) }
     }
 
-    private static func cloud(_ color: Color, width: CGFloat, height: CGFloat, x: CGFloat, y: CGFloat, degrees: Double) -> some View {
-        let side = ListeningModeCard.side
-        return Ellipse().fill(color)
-            .frame(width: side * width, height: side * height)
-            .rotationEffect(.degrees(degrees))
-            .blur(radius: 11)
-            .offset(x: side * x, y: side * y)
+    private static func drawCloud(in ctx: CGContext, space: CGColorSpace, color: CGColor,
+                                  width: CGFloat, height: CGFloat, x: CGFloat, y: CGFloat,
+                                  degrees: Double, side: CGFloat) {
+        let feather: CGFloat = 18
+        let rx = side * width * 0.5 + feather
+        let ry = side * height * 0.5 + feather
+        guard let gradient = CGGradient(
+            colorsSpace: space,
+            colors: [color, color.copy(alpha: 0.85)!, color.copy(alpha: 0.32)!, color.copy(alpha: 0)!] as CFArray,
+            locations: [0, 0.42, 0.74, 1]
+        ) else { return }
+        ctx.saveGState()
+        ctx.translateBy(x: side * x, y: side * y)
+        ctx.rotate(by: CGFloat(degrees * .pi / 180))
+        ctx.scaleBy(x: rx, y: ry)
+        ctx.drawRadialGradient(gradient, startCenter: .zero, startRadius: 0,
+                               endCenter: .zero, endRadius: 1, options: [])
+        ctx.restoreGState()
+    }
+
+    private static func rgba(_ hex: UInt32) -> CGColor {
+        CGColor(srgbRed: CGFloat(hex >> 16 & 0xFF) / 255,
+                green: CGFloat(hex >> 8 & 0xFF) / 255,
+                blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
     }
 }
 
 /// The colors a mode feels like: main, light, deep and second tone, in the order
 /// of the platforms' palettes.
 struct ListeningModeMood: Equatable {
+    let colorValues: [UInt32]
     let palette: [Color]
     /// Modes of one mood turn the same clouds differently.
     let turn: Double
@@ -192,7 +253,9 @@ struct ListeningModeMood: Equatable {
         let name = mode.hasPrefix(prefix) ? String(mode.dropFirst(prefix.count)) : mode
         // Stable between launches, also for modes added later.
         let hash = name.utf8.reduce(0) { ($0 &* 31 &+ Int($1)) & 0xFFFF }
-        palette = Self.moods[Self.moodIndex[name] ?? hash % Self.moods.count].colors.map { value in
+        let raw = Self.moods[Self.moodIndex[name] ?? hash % Self.moods.count].colors
+        colorValues = raw
+        palette = raw.map { value in
             Color(red: Double(value >> 16 & 0xFF) / 255, green: Double(value >> 8 & 0xFF) / 255,
                   blue: Double(value & 0xFF) / 255)
         }
@@ -210,6 +273,8 @@ enum ListeningModeIcons {
     }
 
     #if os(macOS)
+    @MainActor static var cachedThumbnails: [String: CGImage]?
+
     static let thumbnails = Task.detached(priority: .userInitiated) {
         var images: [String: CGImage] = [:]
         for url in resourceURLs {
@@ -221,6 +286,14 @@ enum ListeningModeIcons {
                   ] as CFDictionary) else { continue }
             images[url.deletingPathExtension().lastPathComponent] = bitmap
         }
+        return images
+    }
+
+    @MainActor
+    static func loadThumbnails() async -> [String: CGImage] {
+        if let cachedThumbnails { return cachedThumbnails }
+        let images = await thumbnails.value
+        cachedThumbnails = images
         return images
     }
 

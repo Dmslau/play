@@ -22,7 +22,7 @@ final class SearchViewModel: ObservableObject {
         }
     }
 
-    private func searchSupported(_ keyword: String, _ type: NeteaseAPI.SearchType, _ limit: Int, _ offset: Int) async throws -> NeteaseAPI.SearchResult {
+    private func searchSupported(_ keyword: String, _ type: SearchKind, _ limit: Int, _ offset: Int) async throws -> SearchPage {
         let feature: MusicServiceFeature
         switch type { case .songs: feature = .searchSongs; case .artists: feature = .searchArtists; case .albums: feature = .searchAlbums; case .playlists: feature = .searchPlaylists }
         guard supports(feature) else {
@@ -57,7 +57,7 @@ final class SearchViewModel: ObservableObject {
     @Published var isLoading = false
     @Published var loadedTabs: Set<Tab> = []
 
-    typealias Loader = (String, NeteaseAPI.SearchType, Int, Int) async throws -> NeteaseAPI.SearchResult
+    typealias Loader = (String, SearchKind, Int, Int) async throws -> SearchPage
     @Published private(set) var isLoadingMoreSongs = false
     @Published private(set) var hasMoreSongs = false
     @Published private(set) var songPageError: String?
@@ -69,7 +69,7 @@ final class SearchViewModel: ObservableObject {
     private let supports: @MainActor (MusicServiceFeature) -> Bool
 
     init(query: String, supports: @escaping @MainActor (MusicServiceFeature) -> Bool = { MusicProviderContext.shared.current.supports($0) },
-         search: @escaping Loader = { try await NeteaseAPI.search($0, type: $1, limit: $2, offset: $3) }) {
+         search: @escaping Loader = { try await MusicLibrary.search($0, type: $1, limit: $2, offset: $3) }) {
         self.query = query
         self.supports = supports
         self.search = search
@@ -137,7 +137,7 @@ final class SearchViewModel: ObservableObject {
                 songs = result.0.songs ?? []; artists = result.1.artists ?? []
                 albums = result.2.albums ?? []; playlists = result.3.playlists ?? []
             default:
-                let type: NeteaseAPI.SearchType
+                let type: SearchKind
                 switch tab {
                 case .songs: type = .songs
                 case .artists: type = .artists
@@ -169,7 +169,7 @@ final class SearchViewModel: ObservableObject {
         }
     }
 
-    private func updateSongPage(_ result: NeteaseAPI.SearchResult, limit: Int) {
+    private func updateSongPage(_ result: SearchPage, limit: Int) {
         let count = result.songs?.count ?? 0
         songOffset = count
         hasMoreSongs = count == limit && (result.songCount.map { count < $0 } ?? true)
@@ -223,7 +223,7 @@ final class SearchViewModel: ObservableObject {
               let page = cardPages[kind], page.hasMore else { return }
         let request = generation
         let limit = activeTab == .all ? 10 : 50
-        let type: NeteaseAPI.SearchType = kind == .artists ? .artists : kind == .albums ? .albums : .playlists
+        let type: SearchKind = kind == .artists ? .artists : kind == .albums ? .albums : .playlists
         loadingCards.insert(kind)
         cardErrors[kind] = nil
         defer { if generation == request { loadingCards.remove(kind) } }
@@ -759,7 +759,7 @@ private struct SearchResultsView: View {
             if !model.artists.isEmpty {
                 Shelf(title: "歌手", seeAll: { showAll(.artists) },
                       itemCount: model.artists.count, resetKey: model.artists.first?.id,
-                      loading: model.horizontalLoading(for: .artists), circularCover: true, cardWidth: SearchLayout.artistSize) { visibleCount in
+                      loading: model.horizontalLoading(for: .artists), cornerRadius: Theme.Radius.artist, cardWidth: SearchLayout.artistSize) { visibleCount in
                     artistCards(model.artists.prefix(visibleCount))
                 }
             }
@@ -810,7 +810,7 @@ private struct SearchResultsView: View {
                 VStack(spacing: Theme.Spacing.small) {
                     CachedAsyncImage(url: artist.picUrl?.resizedImageURL(256))
                         .frame(width: SearchLayout.artistSize, height: SearchLayout.artistSize)
-                        .clipShape(Circle())
+                        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.artist, style: .continuous))
                     Text(artist.name)
                         .font(Theme.Typography.body.weight(.medium))
                         .foregroundStyle(.primary)
@@ -840,7 +840,7 @@ private struct SearchResultsView: View {
     private func playlistCards(_ items: some Collection<PlaylistSummary>) -> some View {
         ForEach(Array(items)) { playlist in
             NavigationLink(value: Destination.playlist(playlist.id)) {
-                PlaylistCoverCard(playlist: playlist, badge: merged == nil ? nil : PlatformMusicAPI.shared.provider(ofID: playlist.id))
+                PlaylistCoverCard(playlist: playlist, badge: merged == nil ? nil : PlatformCatalogStore.shared.provider(ofID: playlist.id))
             }
             .buttonStyle(.cardPress)
         }

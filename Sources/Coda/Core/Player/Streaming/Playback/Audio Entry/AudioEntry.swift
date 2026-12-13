@@ -1,4 +1,3 @@
-#if os(iOS) || CODA_STREAMING_TESTS
 //
 //  Created by Dimitrios Chatzieleftheriou on 27/05/2020.
 //  Copyright © 2020 Decimal. All rights reserved.
@@ -25,8 +24,12 @@ class AudioEntry {
     /// The sample rate from the `audioStreamFormat`
     var sampleRate: Float
 
+    /// The type read from the stream's first bytes, which outranks the
+    /// server's Content-Type and the address's extension.
+    var sniffedFileHint: AudioFileTypeID?
+
     var audioFileHint: AudioFileTypeID {
-        source.audioFileHint
+        sniffedFileHint ?? source.audioFileHint
     }
 
     var length: Int {
@@ -92,7 +95,7 @@ class AudioEntry {
     }
 
     func seek(at offset: Int) {
-        lock.withLock {
+        seekTableLock.withLock {
             // The table is read only from bytes that arrive in order from byte 0.
             if seekTableCollector.isCollecting {
                 if offset == 0 { seekTableCollector = FLACSeekTableCollector() } else { seekTableCollector.abandon() }
@@ -102,17 +105,20 @@ class AudioEntry {
         source.seek(at: offset)
     }
 
+    /// Separate from `lock` so FLAC header parsing on `sourceQueue` never contends
+    /// with the CoreAudio real-time render thread.
+    private let seekTableLock = UnfairLock()
     /// The FLAC seek table read from the start of this entry's stream.
     private var seekTableCollector = FLACSeekTableCollector()
 
     var flacSeekTable: FLACSeekTable? {
-        lock.withLock { seekTableCollector.table }
+        seekTableLock.withLock { seekTableCollector.table }
     }
 
     /// Bytes just delivered by the source, in order.
     func noteStreamBytes(_ data: Data) {
         guard audioFileHint == kAudioFileFLACType else { return }
-        lock.withLock {
+        seekTableLock.withLock {
             if seekTableCollector.isCollecting { seekTableCollector.append(data) }
         }
     }
@@ -214,4 +220,3 @@ extension AudioEntry: CustomDebugStringConvertible {
         "[AudioEntry: \(id)]"
     }
 }
-#endif

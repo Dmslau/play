@@ -44,6 +44,3 @@ site/assets/screenshots/mac/frame.png
 
 # Local env-gated probe tests (PROBE_AUDIO), not part of the suite
 Tests/**/ZZProbe*Tests.swift
-
-# 日志接收服务在本机保存收到的日志，不入仓
-Scripts/received_logs/

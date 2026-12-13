@@ -23,12 +23,11 @@ struct MusicLibraryTrackLayout: DynamicProperty {
     // Portrait with the sidebar visible leaves about 500pt for the detail.
     // Measure that column so rotation, sidebar toggles and multitasking all
     // update the list without relying on the device's size class alone.
-    var columns: Int {
-        phoneLayout.isEnabled ? 1 : (contentWidth >= 700 ? 2 : 1)
+    var columns: Int { Self.columns(contentWidth: contentWidth, isPhone: phoneLayout.isEnabled) }
+    static func columns(contentWidth: CGFloat, isPhone: Bool) -> Int {
+        isPhone ? 1 : (contentWidth >= 700 ? 2 : 1)
     }
     static let dividedColumnSpacing = Theme.Layout.dividedColumnSpacing
-    /// Balance the visible duration and rank labels, whose text has unequal side bearings.
-    static let columnSeparatorOpticalOffset: CGFloat = 6
     var background: Color { usesPanel ? Theme.LikedMusic.background(colorScheme) : Platform.windowBackgroundColor }
 }
 
@@ -161,6 +160,7 @@ private struct MusicLibraryLoadingRow: View {
 /// Shared song panel; artist and album pages opt into horizontal shelves.
 struct MusicTrackPanel: View {
     let tracks: [Track]
+    var rowIDs: [String]? = nil
     var scrollsHorizontally = false
     var horizontalRowLimit = 7
     var horizontalInset: CGFloat = Theme.Layout.trackListInset
@@ -175,9 +175,11 @@ struct MusicTrackPanel: View {
     var showsRowSeparators: Bool? = nil
     var removableFromPlaylistID: Int?
     var onRemoved: ((Track) -> Void)?
+    var onDeleteFromCloud: ((Track) -> Void)?
     var recommendationContext: RecommendationContext?
     var onRecommendationReduced: ((Track, Track) -> Void)?
     var trailingText: ((Track) -> String?)?
+    var selection: Binding<Set<Int>>? = nil
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.musicLibraryContentWidth) private var contentWidth
     @ScaledMetric(relativeTo: .body) private var compactRowHeight: CGFloat = Theme.Layout.trackRowHeight
@@ -198,16 +200,19 @@ struct MusicTrackPanel: View {
     }
 
     private func songList(horizontalLayout: TrackListView.HorizontalLayout? = nil, displayLimit: Int? = nil) -> some View {
-        TrackListView(tracks: tracks, displayLimit: displayLimit, style: .likedMusic,
+        TrackListView(tracks: tracks, displayLimit: displayLimit, rowIDs: rowIDs, style: .likedMusic,
                       showsLikeButton: showsLikeButton, showsAlbumSubtitle: true,
-                      columns: !isCompact && contentWidth >= 700 ? 2 : 1,
+                      // Same column rule as the loading skeleton, so rows keep their width when loaded.
+                      columns: MusicLibraryTrackLayout.columns(contentWidth: contentWidth, isPhone: isCompact),
                       showsRowSeparators: showsRowSeparators,
                       source: source, context: context, playbackQueue: playbackQueue,
                       removableFromPlaylistID: removableFromPlaylistID, onRemoved: onRemoved,
+                      onDeleteFromCloud: onDeleteFromCloud,
                       recommendationContext: recommendationContext,
                       onRecommendationReduced: onRecommendationReduced,
                       trailingText: trailingText,
                       onLastTrackAppear: horizontalLayout == nil ? onLastTrackAppear : nil,
+                      selection: selection,
                       horizontalLayout: horizontalLayout)
     }
 
@@ -219,26 +224,39 @@ struct MusicTrackPanel: View {
         let rowHeight = denseRows ? Theme.Layout.denseTrackRowHeight : Theme.Layout.trackRowHeight
         #endif
         let panelInset: CGFloat = showsHorizontalPanel ? Theme.Spacing.component : 0
-        return GeometryReader { geometry in
-            let available = max(1, geometry.size.width - 2 * horizontalInset)
-            let peek: CGFloat = isCompact && tracks.count > rows ? 20 : 0
-            let columnWidth = Theme.Layout.songShelfColumnWidth(available: available, peek: peek)
-            HorizontalPagingScrollView(itemCount: tracks.count, resetKey: tracks.first?.id,
-                                       pageSize: max(1, rows) * 4, horizontalInset: horizontalInset,
-                                       spacing: Theme.Spacing.group, loading: horizontalLoading) { visibleCount in
-                songList(horizontalLayout: .init(rows: max(1, rows), columnWidth: columnWidth, rowHeight: rowHeight),
-                         displayLimit: visibleCount)
-            } placeholder: {
-                VStack(spacing: 1) {
-                    ForEach(0..<max(1, rows), id: \.self) { _ in
-                        MusicLibraryLoadingRow(rowHeight: rowHeight)
-                    }
+        let totalHeight = CGFloat(rows) * rowHeight + CGFloat(max(0, rows - 1)) + 2 * panelInset
+        return Group {
+            if contentWidth.isFinite && contentWidth > 0 {
+                horizontalShelfContent(width: contentWidth, rows: rows, rowHeight: rowHeight, panelInset: panelInset)
+            } else {
+                GeometryReader { geometry in
+                    horizontalShelfContent(width: geometry.size.width, rows: rows, rowHeight: rowHeight, panelInset: panelInset)
                 }
-                .frame(width: columnWidth)
             }
-            .padding(.vertical, panelInset)
         }
-        .frame(height: CGFloat(rows) * rowHeight + CGFloat(max(0, rows - 1)) + 2 * panelInset)
+        .frame(height: totalHeight)
+    }
+
+    private func horizontalShelfContent(width: CGFloat, rows: Int, rowHeight: CGFloat, panelInset: CGFloat) -> some View {
+        let available = max(1, width - 2 * horizontalInset)
+        let peek: CGFloat = isCompact && tracks.count > rows ? 20 : 0
+        let columnWidth = Theme.Layout.songShelfColumnWidth(available: available, peek: peek)
+        return HorizontalPagingScrollView(itemCount: tracks.count, resetKey: tracks.first?.id,
+                                          pageSize: max(1, rows) * 4,
+                                          horizontalInset: horizontalInset,
+                                          spacing: Theme.Spacing.group, loading: horizontalLoading,
+                                          paginatesLocally: false) { visibleCount in
+            songList(horizontalLayout: .init(rows: max(1, rows), columnWidth: columnWidth, rowHeight: rowHeight),
+                     displayLimit: visibleCount)
+        } placeholder: {
+            VStack(spacing: 1) {
+                ForEach(0..<max(1, rows), id: \.self) { _ in
+                    MusicLibraryLoadingRow(rowHeight: rowHeight)
+                }
+            }
+            .frame(width: columnWidth)
+        }
+        .padding(.vertical, panelInset)
     }
 }
 
@@ -490,7 +508,7 @@ struct MusicLibraryHeaderLayout<Eyebrow: View, Metadata: View, Actions: View>: V
 
 /// Shared loading header for detail and library pages, using the real header geometry.
 struct MusicLibraryHeaderSkeleton: View {
-    var circularCover = false
+    var artistHero = false
     var collectionHeader = false
     var showsSaveButton = true
 
@@ -498,20 +516,20 @@ struct MusicLibraryHeaderSkeleton: View {
         Group {
             if collectionHeader {
                 MusicLibraryHeaderLayout(title: "", icon: nil, coverURL: nil,
-                                         circularCover: circularCover, isLoading: true,
-                                         usesPlaylistActions: circularCover) {
+                                         isLoading: true,
+                                         usesPlaylistActions: artistHero) {
                     EmptyView()
                 } metadata: {
                     EmptyView()
                 } actions: {
                     MusicLibraryActionSkeleton()
                 }
-            } else if circularCover {
+            } else if artistHero {
                 // Artist pages use the same centered phone hero as their loaded content.
                 PlaylistDetailHero(artworkURL: nil, title: "正在加载歌手",
                                        subtitle: "歌手信息", avatarURL: nil,
                                        metadataText: "正在加载歌曲信息",
-                                       circularArtwork: true, showsAvatar: false, isLoading: true) {
+                                       showsAvatar: false, isLoading: true) {
                     MusicLibraryActionSkeleton()
                 }
             } else {
@@ -533,13 +551,12 @@ struct MusicLibraryHeaderSkeleton: View {
 
 /// Card-based collections retain card geometry while sharing the same shimmer.
 struct MusicLibraryCardLoadingView: View {
-    var circularCover = false
 
     var body: some View {
         CardGrid {
             ForEach(0..<6, id: \.self) { _ in
                 VStack(alignment: .leading, spacing: Theme.Spacing.small) {
-                    SkeletonView(cornerRadius: circularCover ? 1000 : Theme.Radius.cover)
+                    SkeletonView(cornerRadius: Theme.Radius.cover)
                         .aspectRatio(1, contentMode: .fit)
                     SkeletonView(cornerRadius: 4).frame(height: 14)
                     SkeletonView(cornerRadius: 4).frame(maxWidth: 100).frame(height: 11)

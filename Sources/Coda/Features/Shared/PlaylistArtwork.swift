@@ -15,7 +15,7 @@ final class PlaylistArtworkStore {
         let key = Key(id: id, authentication: MusicProviderContext.shared.authenticationKey)
         if let entry = cached[key], Date().timeIntervalSince(entry.date) < 300 { return entry.url }
         if let task = pending[key] { return await task.value }
-        let task = Task { try? await NeteaseAPI.playlistCover(id: id) }
+        let task = Task { try? await MusicLibrary.playlistCover(id: id) }
         pending[key] = task
         let result = await task.value
         pending[key] = nil
@@ -49,17 +49,21 @@ struct PlaylistArtwork: View {
     }
 
     var body: some View {
-        CachedAsyncImage(url: coverURL ?? (resolvedID == playlistID ? resolvedURL : nil), animated: animated)
-            .task(id: lookupKey) {
-                guard coverURL == nil, let playlistID else { return }
-                let result = await PlaylistArtworkStore.shared.cover(id: playlistID)
-                guard !Task.isCancelled else { return }
-                resolvedURL = result?.resizedImageURL(pixelSize)
-                resolvedID = playlistID
-            }
+        if let coverURL {
+            CachedAsyncImage(url: coverURL, animated: animated)
+        } else {
+            CachedAsyncImage(url: resolvedID == playlistID ? resolvedURL : nil, animated: animated)
+                .task(id: lookupKey) {
+                    guard let playlistID else { return }
+                    let result = await PlaylistArtworkStore.shared.cover(id: playlistID)
+                    guard !Task.isCancelled else { return }
+                    resolvedURL = result?.resizedImageURL(pixelSize)
+                    resolvedID = playlistID
+                }
+        }
     }
 
     private var lookupKey: String {
-        "\(playlistID ?? 0)|\(coverURL?.absoluteString ?? "")|\(MusicProviderContext.shared.authenticationKey ?? "")"
+        "\(playlistID ?? 0)|\(MusicProviderContext.shared.authenticationKey ?? "")"
     }
 }

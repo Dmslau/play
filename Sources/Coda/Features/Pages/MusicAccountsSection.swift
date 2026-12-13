@@ -6,15 +6,17 @@ import SwiftUI
 @MainActor
 final class MusicAccountsPresentation: ObservableObject {
     @Published var addingProvider: MusicProvider?
-    @Published var errorMessage: String?
+    @Published var errorMessage: String? {
+        didSet { if let errorMessage { RunLog.error(.account, "账号操作失败：\(errorMessage)") } }
+    }
     @Published var pendingRemoval: MusicAccount?
 }
 
-/// Which settings section is being reordered. On iOS both sections share the
-/// settings Form's edit mode, so each one shows its grips only while it owns it.
+/// Which settings section is being reordered (only the accounts now; custom
+/// sources sort themselves, enabled first).
 @MainActor
 final class SettingsReordering: ObservableObject {
-    enum Target { case accounts, customSources }
+    enum Target { case accounts }
     static let shared = SettingsReordering()
     @Published var target: Target?
 }
@@ -138,16 +140,8 @@ struct MusicAccountsSection: View {
                 .disabled(manager.isSwitching)
             }
             if manager.isSwitching { ProgressView("正在更新账号…") }
-        } 
+        }
     }
-
-    #if os(iOS)
-    private static let reorderHint = "按住卡片拖动可调整顺序。"
-    private static let menuHint = "长按卡片"
-    #else
-    private static let reorderHint = "轻点「排序」调整。"
-    private static let menuHint = "右键点按"
-    #endif
 
     private func setReordering(_ on: Bool) {
         withAnimation {
@@ -384,7 +378,7 @@ struct MusicAccountsPresenter: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .sheet(item: $presentation.addingProvider) { LoginSheet(addingProvider: $0) }
+            .loginSheet(adding: $presentation.addingProvider)
             .alert("账号操作失败", isPresented: Binding(get: { presentation.errorMessage != nil }, set: { if !$0 { presentation.errorMessage = nil } })) {
                 Button("好", role: .cancel) { presentation.errorMessage = nil }
             } message: { Text(presentation.errorMessage ?? "") }
@@ -402,15 +396,53 @@ struct MusicAccountsPresenter: ViewModifier {
     }
 }
 
-/// One QR login for every platform: a switcher on top, the selected platform's code below.
-struct LoginSheet: View {
-    /// Set when adding an account from account management: scan for this platform without switching to it.
+extension View {
+    /// Signs in and switches to the new account.
+    func loginSheet(isPresented: Binding<Bool>) -> some View {
+        modifier(LoginSheetPresenter(request: Binding(
+            get: { isPresented.wrappedValue ? LoginRequest() : nil },
+            set: { if $0 == nil { isPresented.wrappedValue = false } })))
+    }
+
+    /// Adds an account to the list, starting on the bound platform.
+    func loginSheet(adding provider: Binding<MusicProvider?>) -> some View {
+        modifier(LoginSheetPresenter(request: Binding(
+            get: { provider.wrappedValue.map { LoginRequest(addingProvider: $0) } },
+            set: { if $0 == nil { provider.wrappedValue = nil } })))
+    }
+}
+
+private struct LoginRequest: Identifiable {
     var addingProvider: MusicProvider? = nil
-    @EnvironmentObject private var account: AccountStore
-    // Shared instance: the macOS Settings scene presents this sheet outside the main window's environment.
+    var id: String { addingProvider?.rawValue ?? "" }
+}
+
+/// Owns the sign-in on the presenting side. Coming back from another app, iOS
+/// tears the sheet's whole content down and builds it again, `LoginSheet` and
+/// its `@StateObject`s included, so nothing inside the sheet may hold it.
+private struct LoginSheetPresenter: ViewModifier {
+    @Binding var request: LoginRequest?
+    @StateObject private var session = PlatformLoginSession()
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(item: $request, onDismiss: { session.end() }) {
+                LoginSheet(addingProvider: $0.addingProvider, session: session)
+            }
+            .onChange(of: session.isFinished) { if $0 { request = nil } }
+    }
+}
+
+/// One QR login for every platform: a switcher on top, the selected platform's code below.
+/// Presented with `loginSheet`, which keeps the sign-in itself.
+private struct LoginSheet: View {
+    /// Set when adding an account from account management: scan for this platform without switching to it.
+    let addingProvider: MusicProvider?
+    @ObservedObject var session: PlatformLoginSession
+    // Shared instances: the sheet is also presented outside the main window's environment.
+    @ObservedObject private var account = AccountStore.shared
     @ObservedObject private var toasts = ToastCenter.shared
     @Environment(\.dismiss) private var dismiss
-    @State private var isBusy = false
 
     private var addsAccount: Bool { addingProvider != nil }
 
@@ -419,13 +451,13 @@ struct LoginSheet: View {
             Text(addsAccount ? "添加音乐平台账号" : "登录音乐平台")
                 .font(Theme.Typography.sectionTitle)
                 .padding(.top, Theme.Spacing.section)
-            PlatformLoginPanel(initialProvider: addingProvider ?? account.provider, addsAccount: addsAccount, isBusy: $isBusy)
+            PlatformLoginPanel(initialProvider: addingProvider ?? account.provider, addsAccount: addsAccount, session: session)
             Button("取消") { dismiss() }
                 .buttonStyle(.plain).font(Theme.Typography.caption).foregroundStyle(.secondary)
-                .padding(.bottom, Theme.Spacing.section).disabled(isBusy)
+                .padding(.bottom, Theme.Spacing.section).disabled(session.isSaving)
         }
         .frame(width: 340)
-        .interactiveDismissDisabled(isBusy)
+        .interactiveDismissDisabled(session.isSaving)
         .overlay(alignment: .top) {
             if let toast = toasts.current { ToastView(toast: toast).padding(.top, Theme.Spacing.small) }
         }
@@ -436,22 +468,30 @@ struct LoginSheet: View {
 struct PlatformLoginPanel: View {
     let initialProvider: MusicProvider
     var addsAccount: Bool
-    @Binding var isBusy: Bool
-    /// Called once the account is saved; nil dismisses the presenting sheet.
-    var onDone: (() -> Void)? = nil
-    @State private var selection: MusicProvider?
+    /// Owned by whoever presents the sheet this panel is in, never by the sheet.
+    @ObservedObject var session: PlatformLoginSession
 
-    private var provider: MusicProvider { selection ?? initialProvider }
+    private var provider: MusicProvider { session.selection ?? initialProvider }
 
     var body: some View {
-        VStack(spacing: Theme.Spacing.section) {
-            switcher
-            Group {
-                if provider == .netease { NeteaseLoginSheet(addsAccount: addsAccount, isBusy: $isBusy, onDone: onDone) }
-                else { PlatformLoginSheet(provider: provider, addsAccount: addsAccount, isBusy: $isBusy, onDone: onDone) }
+        content
+            .onReceive(NotificationCenter.default.publisher(for: PlatformRegistry.didChange)) { _ in session.platformsChanged() }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if MusicProvider.allCases.isEmpty {
+            EmptyStateView(icon: "puzzlepiece.extension", title: "尚未安装平台插件",
+                           subtitle: "请先在「设置 → 插件」中安装音乐平台插件后再登录账号")
+                .padding(.vertical, Theme.Spacing.section)
+        } else {
+            VStack(spacing: Theme.Spacing.section) {
+                switcher
+                let login = session.login(for: provider)
+                PlatformLoginSheet(addsAccount: addsAccount, session: session, login: login)
+                    // A fresh page per sign-in, so each one starts its own code.
+                    .id(ObjectIdentifier(login))
             }
-            // A fresh view per platform, so leaving one cancels its QR and polling.
-            .id(provider)
         }
     }
 
@@ -461,8 +501,7 @@ struct PlatformLoginPanel: View {
                 let selected = item == provider
                 Button {
                     guard item != provider else { return }
-                    isBusy = false
-                    selection = item
+                    session.select(item)
                 } label: {
                     VStack(spacing: 4) {
                         PlatformMark(provider: item, size: 22)
@@ -481,16 +520,10 @@ struct PlatformLoginPanel: View {
             }
         }
         .padding(.horizontal)
-        .disabled(isBusy)
+        .disabled(session.isSaving)
     }
 
     private static func shortName(_ provider: MusicProvider) -> String {
-        switch provider {
-        case .netease: return "网易云"
-        case .qq: return "QQ 音乐"
-        case .kugou: return "酷狗"
-        case .qishui: return "汽水"
-        case .bodian: return "波点"
-        }
+        provider.descriptor.loginTabName ?? provider.shortName
     }
 }

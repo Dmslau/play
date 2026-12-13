@@ -110,6 +110,24 @@ struct SongCommentsTests {
         #expect(store.draft.isEmpty && store.replyingTo == nil)
     }
 
+    @Test func syncAccountContextUpdatesTrackedAccountWithoutReloading() async throws {
+        let page = try commentsPage(ids: [1], hot: true)
+        var calls = 0
+        let store = SongCommentsStore(trackID: 42) { _, _, _, _ in
+            calls += 1
+            return page
+        }
+        await store.open(accountID: nil)
+        #expect(calls == 1)
+        store.draft = "Draft after platform switch"
+        store.syncAccountContext(99)
+        #expect(calls == 1)
+        await store.open(accountID: 99)
+        #expect(calls == 2 && store.draft == "Draft after platform switch")
+        await store.open(accountID: 100)
+        #expect(calls == 3 && store.draft.isEmpty)
+    }
+
     @Test func cancelledRefreshKeepsCommentsAndTheNextPageOffset() async throws {
         let first = try commentsPage(ids: [1, 2], hot: true, more: true)
         let next = try commentsPage(ids: [3], hot: true)
@@ -168,6 +186,50 @@ struct SongCommentsTests {
         #expect(store.errorMessage != nil && store.refreshError == nil)
     }
 
+    @Test func switchingPlatformLoadsThatPlatformsVersionOnce() async throws {
+        try await TestPlatformRegistry.withDefaults {
+            let page = try commentsPage(ids: [1], hot: true)
+            var located: [MusicProvider] = []
+            var requested: [Int] = []
+            let store = SongCommentsStore(trackID: -5, provider: .qq, providers: [.qq, .netease], locator: {
+                located.append($0)
+                return 99
+            }) { id, _, _, _ in
+                requested.append(id)
+                return page
+            }
+            await store.reload()
+            #expect(!store.acceptsChanges)
+            store.draft = "Draft for QQ"
+            await store.select(platform: .netease)
+            #expect(store.provider == .netease && store.sourceID == 99 && store.acceptsChanges)
+            #expect(store.draft.isEmpty && store.comments.map(\.id) == [1])
+            await store.select(platform: .qq)
+            await store.select(platform: .netease)
+            #expect(located == [.netease])
+            #expect(requested == [-5, 99, -5, 99])
+        }
+    }
+
+    @Test func platformWithoutTheSongIsReportedUnavailable() async throws {
+        let page = try commentsPage(ids: [1], hot: true)
+        let store = SongCommentsStore(trackID: 42, providers: [.netease, .kugou], locator: {
+            throw SongCommentSources.Failure.notFound($0)
+        }) { _, _, _, _ in page }
+        await store.reload()
+        await store.select(platform: .kugou)
+        #expect(store.isUnavailable && store.comments.isEmpty && store.errorMessage != nil)
+        #expect(!store.acceptsChanges && !store.isLoading)
+        await store.select(platform: .netease)
+        #expect(!store.isUnavailable && store.comments.map(\.id) == [1])
+    }
+
+    @Test func platformOutsideTheListIsIgnored() async {
+        let store = SongCommentsStore(trackID: 42) { _, _, _, _ in throw URLError(.badURL) }
+        await store.select(platform: .qq)
+        #expect(store.provider == .netease)
+    }
+
     @Test func dockedKeyboardAvoidanceIsLimitedToTheCommentColumn() {
         let window = CGRect(x: 0, y: 0, width: 1194, height: 834)
         let column = CGRect(x: 560, y: 90, width: 560, height: 650)
@@ -186,52 +248,5 @@ struct SongCommentsTests {
         let shortColumn = CGRect(x: 560, y: 90, width: 560, height: 250)
         let docked = CGRect(x: 0, y: 405, width: 1194, height: 429)
         #expect(SongCommentsKeyboardLayout.bottomInset(column: shortColumn, keyboard: docked, window: window) == 0)
-    }
-
-    private func client(loggedIn: Bool = true) -> NeteaseClient {
-        let config = URLSessionConfiguration.ephemeral
-        config.protocolClasses = [SongCommentsProtocol.self]
-        let client = NeteaseClient(configuration: config, persistsCookies: false)
-        if loggedIn { client.setCookies(["MUSIC_U": "synthetic-comments-session"]) }
-        return client
-    }
-
-    @Test func allOperationsUseSongSpecificEndpointsWithoutLiveRequests() async throws {
-        SongCommentsProtocol.state.reset()
-        let client = client()
-        _ = try await NeteaseAPI.songComments(id: 42, sort: .hot, using: client)
-        _ = try await NeteaseAPI.songComments(id: 42, sort: .latest, offset: 20, using: client)
-        try await NeteaseAPI.likeSongComment(trackID: 42, commentID: 99, like: true, using: client)
-        try await NeteaseAPI.likeSongComment(trackID: 42, commentID: 99, like: false, using: client)
-        try await NeteaseAPI.sendSongComment(trackID: 42, content: "Fixture", using: client)
-        try await NeteaseAPI.sendSongComment(trackID: 42, content: "Reply fixture", replyingTo: 99, using: client)
-        try await NeteaseAPI.deleteSongComment(trackID: 42, commentID: 99, using: client)
-        #expect(SongCommentsProtocol.state.snapshot() == [
-            "/weapi/v1/resource/hotcomments/R_SO_4_42", "/weapi/v1/resource/comments/R_SO_4_42",
-            "/weapi/v1/comment/like", "/weapi/v1/comment/unlike",
-            "/eapi/resource/comments/add", "/eapi/resource/comments/reply", "/eapi/resource/comments/delete"
-        ])
-    }
-
-    @Test func guestAndEmptyDraftCannotProduceMutationRequests() async throws {
-        SongCommentsProtocol.state.reset()
-        let guest = client(loggedIn: false)
-        await #expect(throws: NeteaseAPIError.self) {
-            try await NeteaseAPI.sendSongComment(trackID: 42, content: "Fixture", using: guest)
-        }
-        await #expect(throws: NeteaseAPIError.self) {
-            try await NeteaseAPI.likeSongComment(trackID: 42, commentID: 99, like: true, using: guest)
-        }
-        await #expect(throws: NeteaseAPIError.self) {
-            try await NeteaseAPI.sendSongComment(trackID: 42, content: " \n ", using: client())
-        }
-        #expect(SongCommentsProtocol.state.snapshot().isEmpty)
-    }
-
-    @Test func serverRejectionIsReportedAsFailure() async throws {
-        SongCommentsProtocol.state.reset(code: 500)
-        await #expect(throws: NeteaseAPIError.self) {
-            try await NeteaseAPI.sendSongComment(trackID: 42, content: "Fixture", using: client())
-        }
     }
 }

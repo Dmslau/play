@@ -1,4 +1,3 @@
-#if os(iOS) || CODA_STREAMING_TESTS
 //
 //  Created by Dimitrios Chatzieleftheriou on 16/06/2020.
 //  Copyright © 2020 Decimal. All rights reserved.
@@ -367,19 +366,21 @@ final class AudioFileStreamProcessor {
         entry.lock.lock(); defer { entry.lock.unlock() }
         let info = fileStreamGetPropertyInfo(fileStream: fileStream, propertyId: kAudioFileStreamProperty_FormatList)
         guard info.status == noErr else { return }
-        var list: [AudioFormatListItem] = Array(repeating: AudioFormatListItem(), count: Int(info.size))
-        var size = UInt32(info.size)
-        AudioFileStreamGetProperty(fileStream, kAudioFileStreamProperty_FormatList, &size, &list)
         let step = MemoryLayout<AudioFormatListItem>.size
-        var i = 0
-        while i * step < size {
+        let itemCount = Int(info.size) / step
+        guard itemCount > 0 else { return }
+        var list: [AudioFormatListItem] = Array(repeating: AudioFormatListItem(), count: itemCount)
+        var size = UInt32(itemCount * step)
+        let status = AudioFileStreamGetProperty(fileStream, kAudioFileStreamProperty_FormatList, &size, &list)
+        guard status == noErr else { return }
+        let validCount = min(itemCount, Int(size) / step)
+        for i in 0 ..< validCount {
             let asbd = list[i].mASBD
             let formatId = asbd.mFormatID
             if formatId == kAudioFormatMPEG4AAC_HE || formatId == kAudioFormatMPEG4AAC_HE_V2 {
                 playerContext.audioReadingEntry?.audioStreamFormat = asbd
                 break
             }
-            i += step
         }
 
         if fileFormatsForDelayedConverterCreation.contains(currentFileFormat) {
@@ -433,6 +434,9 @@ final class AudioFileStreamProcessor {
             inPacketDescriptions: inPacketDescriptions,
             inNumberPackets: inNumberPackets
         )
+
+        let localBufferList = AudioBufferList.allocate(maximumBuffers: 1)
+        defer { localBufferList.unsafeMutablePointer.deallocate() }
 
         var status: OSStatus = noErr
         packetProcess: while status == noErr {
@@ -495,9 +499,6 @@ final class AudioFileStreamProcessor {
                     rendererContext.waiting.write { $0 = false }
                 }
             }
-
-            let localBufferList = AudioBufferList.allocate(maximumBuffers: 1)
-            defer { localBufferList.unsafeMutablePointer.deallocate() }
 
             if end >= start {
                 var framesAdded: UInt32 = 0
@@ -644,14 +645,15 @@ final class AudioFileStreamProcessor {
         let processedPackCount = readingEntry.processedPacketsState.count
         if processedPackCount < maxCompressedPacketForBitrate {
             let count = min(Int(inNumberPackets), maxCompressedPacketForBitrate - Int(processedPackCount))
+            guard count > 0 else { return }
+            var addedBytes: UInt32 = 0
             for i in 0 ..< count {
-                let packet = inPacketDescriptions[i]
-                let packetSize: UInt32 = packet.mDataByteSize
-                readingEntry.lock.lock()
-                readingEntry.processedPacketsState.sizeTotal += packetSize
-                readingEntry.processedPacketsState.count += 1
-                readingEntry.lock.unlock()
+                addedBytes &+= inPacketDescriptions[i].mDataByteSize
             }
+            readingEntry.lock.lock()
+            readingEntry.processedPacketsState.sizeTotal &+= addedBytes
+            readingEntry.processedPacketsState.count &+= UInt32(count)
+            readingEntry.lock.unlock()
         }
     }
 }
@@ -738,4 +740,3 @@ private func getHardwareCodecClassDescription(formatId: UInt32, classDesc: Unsaf
     #endif
     return false
 }
-#endif

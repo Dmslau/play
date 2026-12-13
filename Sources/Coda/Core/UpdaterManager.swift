@@ -36,6 +36,7 @@ final class UpdaterManager: ObservableObject {
     }
 
     func checkForUpdates() {
+        RunLog.info(.update, "手动检查更新")
         controller?.checkForUpdates(nil)
     }
 }

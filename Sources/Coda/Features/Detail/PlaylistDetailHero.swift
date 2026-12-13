@@ -3,9 +3,11 @@
 // Copyright MeloX contributors. See ThirdPartyNotices/MeloX.md.
 import SwiftUI
 
-/// Shared collection header: search above the hero on both iPhone and iPad.
+/// Shared collection header: search above the hero on both iPhone and iPad,
+/// or a fixed centered sidebar column inside `SongCollectionSplitPage`.
 struct PlaylistHeader<Actions: View>: View {
     var phoneLayout = PhonePageLayout()
+    @Environment(\.detailSidebarLayout) private var sidebarLayout
     private var usesWideDetailHeader: Bool { !phoneLayout.isEnabled }
     let artworkURL: String?
     let title: String
@@ -19,33 +21,194 @@ struct PlaylistHeader<Actions: View>: View {
     @ViewBuilder var actions: () -> Actions
 
     var body: some View {
-        Group {
-            if usesWideDetailHeader {
-                IPadDetailHeader(artworkURL: artworkURL, title: title,
-                                     subtitle: subtitle, avatarURL: avatarURL,
-                                     metadataText: metadataText, searchText: $filter,
-                                     searchFocused: $searchFocused, searchPlaceholder: searchPlaceholder,
-                                     isLoading: isLoading, actions: actions)
-            } else {
-                VStack(spacing: 0) {
-                    // Search is static page chrome. Keep its actual geometry rather
-                    // than presenting it as the first, cover-like skeleton block.
-                    PlaylistSearchBar(text: $filter, isFocused: $searchFocused,
-                                          placeholder: searchPlaceholder)
-                        .disabled(isLoading)
-                    .padding(.horizontal, phoneLayout.contentInset)
-                    .padding(.top, Theme.Spacing.small)
+        if let sidebarLayout {
+            SplitDetailSidebarHeader(
+                layout: sidebarLayout,
+                artworkURL: artworkURL,
+                title: title,
+                subtitle: subtitle,
+                avatarURL: avatarURL,
+                metadataText: metadataText,
+                searchText: $filter,
+                searchFocused: $searchFocused,
+                searchPlaceholder: searchPlaceholder,
+                isLoading: isLoading,
+                actions: actions
+            )
+        } else {
+            Group {
+                if usesWideDetailHeader {
+                    IPadDetailHeader(artworkURL: artworkURL, title: title,
+                                         subtitle: subtitle, avatarURL: avatarURL,
+                                         metadataText: metadataText, searchText: $filter,
+                                         searchFocused: $searchFocused, searchPlaceholder: searchPlaceholder,
+                                         isLoading: isLoading, actions: actions)
+                } else {
+                    VStack(spacing: 0) {
+                        // Search is static page chrome. Keep its actual geometry rather
+                        // than presenting it as the first, cover-like skeleton block.
+                        PlaylistSearchBar(text: $filter, isFocused: $searchFocused,
+                                              placeholder: searchPlaceholder)
+                            .disabled(isLoading)
+                        .padding(.horizontal, phoneLayout.contentInset)
+                        .padding(.top, Theme.Spacing.small)
 
-                    PlaylistDetailHero(artworkURL: artworkURL, title: title,
-                                           subtitle: subtitle, avatarURL: avatarURL,
-                                           metadataText: metadataText, isLoading: isLoading,
-                                           bottomPadding: 0, actions: actions)
+                        PlaylistDetailHero(artworkURL: artworkURL, title: title,
+                                               subtitle: subtitle, avatarURL: avatarURL,
+                                               metadataText: metadataText, isLoading: isLoading,
+                                               bottomPadding: 0, actions: actions)
+                    }
                 }
             }
+            // The page's stack spacing and the song panel's own inset already separate
+            // the header from its rows; pull the rows closer to the actions.
+            .padding(.bottom, -Theme.Spacing.small)
         }
-        // The page's stack spacing and the song panel's own inset already separate
-        // the header from its rows; pull the rows closer to the actions.
-        .padding(.bottom, -Theme.Spacing.small)
+    }
+}
+
+/// Fixed left info column for wide song-collection pages: search pinned at top
+/// (when the page filters its songs), cover artwork, title/metadata, and
+/// primary actions centered vertically below.
+private struct SplitDetailSidebarHeader<Actions: View>: View {
+    let layout: DetailSidebarLayout
+    let artworkURL: String?
+    let title: String
+    let subtitle: String
+    let avatarURL: String?
+    let metadataText: String
+    var circularArtwork = false
+    var searchText: Binding<String>? = nil
+    var searchFocused: Binding<Bool>? = nil
+    var searchPlaceholder: String = String(localized: "在歌单中搜索")
+    var isLoading = false
+    @ViewBuilder var actions: () -> Actions
+
+    @ScaledMetric(relativeTo: .title2) private var titleLineHeight: CGFloat = 26
+    @ScaledMetric(relativeTo: .subheadline) private var subtitleLineHeight: CGFloat = 20
+    @ScaledMetric(relativeTo: .subheadline) private var metadataLineHeight: CGFloat = 18
+
+    private var leadingInset: CGFloat { Theme.Layout.contentInset }
+    private var trailingInset: CGFloat { Theme.Spacing.component }
+    private var innerWidth: CGFloat { max(220, layout.width - leadingInset - trailingInset) }
+    private var isShortViewport: Bool { layout.availableHeight < 480 }
+
+    private var coverSize: CGFloat {
+        let searchChrome = searchText == nil
+            ? Theme.Spacing.control * 2
+            : Theme.Layout.controlHeight + Theme.Spacing.small + Theme.Spacing.control * 2
+        let textAndActionsAllowance: CGFloat = isShortViewport ? 196 : 228
+        let heightLimited = max(112, layout.availableHeight - searchChrome - textAndActionsAllowance)
+        let widthLimited = min(280, (innerWidth * 0.86).rounded())
+        return max(112, min(widthLimited, heightLimited))
+    }
+
+    var body: some View {
+        let cover = coverSize
+        VStack(spacing: 0) {
+            if let searchText {
+                Group {
+                    if isLoading {
+                        SkeletonView(cornerRadius: Theme.Layout.controlHeight / 2)
+                            .frame(height: Theme.Layout.controlHeight)
+                    } else {
+                        PlaylistSearchBar(text: searchText, isFocused: searchFocused ?? .constant(false),
+                                          placeholder: searchPlaceholder)
+                    }
+                }
+                #if os(macOS)
+                .padding(.top, Theme.Spacing.small)
+                #else
+                .pageHeaderTopPadding(Theme.Spacing.small)
+                #endif
+            }
+
+            Spacer(minLength: Theme.Spacing.control)
+
+            VStack(spacing: 0) {
+                Group {
+                    if isLoading {
+                        SkeletonView(cornerRadius: circularArtwork ? cover / 2 : 16)
+                    } else if circularArtwork {
+                        CachedAsyncImage(url: artworkURL?.resizedImageURL(1024), animated: false)
+                    } else {
+                        CachedAsyncImage(url: artworkURL?.resizedImageURL(1024), animated: false) {
+                            Theme.LikedMusic.cover
+                        }
+                    }
+                }
+                .frame(width: cover, height: cover)
+                .clipShape(RoundedRectangle(cornerRadius: circularArtwork ? cover / 2 : 16, style: .continuous))
+                .shadow(color: .black.opacity(0.16), radius: 18, y: 10)
+                .accessibilityHidden(true)
+
+                Group {
+                    if isLoading {
+                        SkeletonView(cornerRadius: 4)
+                            .frame(width: min(innerWidth * 0.72, 200), height: titleLineHeight)
+                    } else {
+                        Text(title)
+                            .font(Theme.Typography.detailTitle)
+                            .multilineTextAlignment(.center)
+                            .lineLimit(2)
+                            .minimumScaleFactor(0.8)
+                            .accessibilityAddTraits(.isHeader)
+                            .appMainTitle()
+                    }
+                }
+                .padding(.top, isShortViewport ? Theme.Spacing.control : Theme.Spacing.component)
+
+                HStack(spacing: Theme.Spacing.small) {
+                    if isLoading {
+                        SkeletonView(cornerRadius: 4)
+                            .frame(width: 112, height: subtitleLineHeight)
+                    } else {
+                        if let avatarURL {
+                            CachedAsyncImage(url: avatarURL.resizedImageURL(80), animated: false) {
+                                Image(systemName: "person.crop.circle.fill")
+                                    .resizable()
+                                    .foregroundStyle(.secondary)
+                            }
+                            .frame(width: 22, height: 22)
+                            .clipShape(Circle())
+                            .accessibilityHidden(true)
+                        }
+                        Text(subtitle)
+                            .font(Theme.Typography.secondary)
+                            .multilineTextAlignment(.center)
+                            .lineLimit(2)
+                    }
+                }
+                .padding(.top, Theme.Spacing.small)
+
+                Group {
+                    if isLoading {
+                        SkeletonView(cornerRadius: 4)
+                            .frame(width: 168, height: metadataLineHeight)
+                    } else {
+                        Text(metadataText)
+                            .font(Theme.Typography.secondary)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(.top, Theme.Spacing.tight)
+
+                actions()
+                    .padding(.top, isShortViewport ? Theme.Spacing.component : Theme.Spacing.page)
+            }
+            .frame(maxWidth: .infinity)
+
+            Spacer(minLength: Theme.Spacing.control)
+        }
+        .padding(.leading, leadingInset)
+        .padding(.trailing, trailingInset)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .foregroundStyle(.primary)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("musicLibraryHeader")
     }
 }
 
@@ -60,8 +223,24 @@ struct PlaylistSearchBar: View {
         HStack(spacing: Theme.Spacing.small) {
             Image(systemName: "magnifyingglass")
                 .font(.title3)
+                .foregroundStyle(.secondary)
             PlaylistInlineSearchField(text: $text, isFocused: $isFocused,
                                       placeholder: placeholder)
+            #if os(macOS)
+            if !text.isEmpty {
+                Button {
+                    text = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.body)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("清空搜索")
+            }
+            #endif
         }
         .padding(.horizontal, Theme.Spacing.component)
         // A UIKit text field can accept extra vertical space from the
@@ -92,9 +271,15 @@ struct PlaylistDetailHero<Actions: View>: View {
     @ScaledMetric(relativeTo: .title2) private var titleLineHeight: CGFloat = 26
     @ScaledMetric(relativeTo: .title3) private var subtitleLineHeight: CGFloat = 24
     @ScaledMetric(relativeTo: .subheadline) private var metadataLineHeight: CGFloat = 18
+    @Environment(\.detailSidebarLayout) private var sidebarLayout
 
     var body: some View {
-        if usesWideDetailHeader {
+        if let sidebarLayout {
+            SplitDetailSidebarHeader(layout: sidebarLayout, artworkURL: artworkURL, title: title,
+                                     subtitle: subtitle, avatarURL: showsAvatar ? avatarURL : nil,
+                                     metadataText: metadataText, circularArtwork: circularArtwork,
+                                     isLoading: isLoading, actions: actions)
+        } else if usesWideDetailHeader {
             IPadDetailHeader(artworkURL: artworkURL, title: title,
                                  subtitle: subtitle, avatarURL: avatarURL,
                                  metadataText: metadataText, circularArtwork: circularArtwork,
@@ -346,6 +531,9 @@ struct PlaylistMoreLabel: View {
             .contentShape(Rectangle())
             #else
             .compatGlass(interactive: true, in: Circle())
+            // The legacy glass (iOS 16–25) ignores hit testing, leaving only the
+            // glyph tappable; a finger then snaps to the larger play button.
+            .contentShape(Circle())
             #endif
     }
 }
@@ -375,6 +563,7 @@ struct HistorySourceMenu: View {
                 .contentShape(Rectangle())
                 #else
                 .compatGlass(interactive: true, in: Circle())
+                .contentShape(Circle())
                 #endif
         }
         .accessibilityLabel(title)

@@ -13,8 +13,8 @@ final class CoverFlowFlip {
         static let leave: CFTimeInterval = 0.34
         static let arrive: CFTimeInterval = 0.46
         static let blend: CFTimeInterval = 0.28
-        /// The push from one row to the next, the same as switching tabs.
-        static let slide: CFTimeInterval = AppAnimation.PageSlide.duration
+        /// The push from one row to the next, the same as switching tabs (a fade on Mac).
+        static let slide: CFTimeInterval = AppAnimation.PageSwitch.duration
     }
 
     let root = CALayer()
@@ -166,9 +166,14 @@ final class CoverFlowFlip {
         let width = root.bounds.width
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        animate(layer, "position.x", to: layer.position.x - slideDirection * width,
-                duration: Timing.slide, timing: AppAnimation.PageSlide.timing)
-        if fades {
+        if AppAnimation.PageSwitch.fades {
+            // Mac: the row fades where it is while the next fades in over it.
+            animate(layer, "opacity", to: 0, duration: Timing.slide, timing: AppAnimation.PageSwitch.timing)
+        } else {
+            animate(layer, "position.x", to: layer.position.x - slideDirection * width,
+                    duration: Timing.slide, timing: AppAnimation.PageSwitch.timing)
+        }
+        if fades && !AppAnimation.PageSwitch.fades {
             let fade = CAKeyframeAnimation(keyPath: "opacity")
             fade.values = [1, 1, 0]
             fade.keyTimes = [0, 0.4, 1]
@@ -205,11 +210,18 @@ final class CoverFlowFlip {
         if row.indices.contains(index) {
             root.addSublayer(rowLayer(row, index: index, geometry: geometry, size: size))
         }
-        let animation = CABasicAnimation(keyPath: "position.x")
-        animation.fromValue = root.position.x + (forward ? 1 : -1) * size.width
-        animation.toValue = root.position.x
+        let animation: CABasicAnimation
+        if AppAnimation.PageSwitch.fades {
+            animation = CABasicAnimation(keyPath: "opacity")
+            animation.fromValue = 0
+            animation.toValue = 1
+        } else {
+            animation = CABasicAnimation(keyPath: "position.x")
+            animation.fromValue = root.position.x + (forward ? 1 : -1) * size.width
+            animation.toValue = root.position.x
+        }
         animation.duration = Timing.slide
-        animation.timingFunction = AppAnimation.PageSlide.timing
+        animation.timingFunction = AppAnimation.PageSwitch.timing
         animation.fillMode = .backwards
         root.add(animation, forKey: "enter")
         CATransaction.commit()
@@ -224,16 +236,22 @@ final class CoverFlowFlip {
         let width = root.bounds.width
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        let animation = CABasicAnimation(keyPath: "position.x")
-        animation.fromValue = root.position.x
-        animation.toValue = root.position.x + (forward ? -1 : 1) * width
+        let animation: CABasicAnimation
+        if AppAnimation.PageSwitch.fades {
+            animation = CABasicAnimation(keyPath: "opacity")
+            animation.fromValue = 1
+            animation.toValue = 0
+        } else {
+            animation = CABasicAnimation(keyPath: "position.x")
+            animation.fromValue = root.position.x
+            animation.toValue = root.position.x + (forward ? -1 : 1) * width
+        }
         animation.duration = Timing.slide
-        animation.timingFunction = AppAnimation.PageSlide.timing
+        animation.timingFunction = AppAnimation.PageSwitch.timing
         animation.fillMode = .forwards
         animation.isRemovedOnCompletion = false
         root.add(animation, forKey: "exit")
         CATransaction.commit()
-        CATransaction.flush()
     }
 
     /// Lets the live row, already drawn beneath, show through.
@@ -261,17 +279,24 @@ final class CoverFlowFlip {
         CATransaction.setDisableActions(true)
         let layer = rowLayer(row, index: index, geometry: geometry, size: size)
         root.addSublayer(layer)
-        let rest = layer.position.x
-        let animation = CABasicAnimation(keyPath: "position.x")
-        animation.fromValue = rest + slideDirection * size.width
-        animation.toValue = rest
+        let animation: CABasicAnimation
+        if AppAnimation.PageSwitch.fades {
+            animation = CABasicAnimation(keyPath: "opacity")
+            animation.fromValue = 0
+            animation.toValue = 1
+        } else {
+            let rest = layer.position.x
+            animation = CABasicAnimation(keyPath: "position.x")
+            animation.fromValue = rest + slideDirection * size.width
+            animation.toValue = rest
+        }
         animation.duration = Timing.slide
-        animation.timingFunction = AppAnimation.PageSlide.timing
+        animation.timingFunction = AppAnimation.PageSwitch.timing
         if inStep {
             animation.beginTime = layer.convertTime(startedAt, from: nil)
             animation.fillMode = .backwards
         }
-        layer.add(animation, forKey: "position.x")
+        layer.add(animation, forKey: animation.keyPath)
         CATransaction.commit()
         CATransaction.flush()
         return inStep ? max(0, startedAt + Timing.slide - now) : Timing.slide
@@ -562,5 +587,30 @@ struct CoverFlowFlipHost: UIViewRepresentable {
     }
 
     func updateUIView(_ view: UIView, context: Context) {}
+}
+#elseif os(macOS)
+/// Hosts the Core Animation turn above the live row on macOS.
+/// Uses a flipped view so its hosting layer flips coordinates once for all
+/// child layers, matching UIKit's top-left origin and reflection gradients.
+struct CoverFlowFlipHost: NSViewRepresentable {
+    let flip: CoverFlowFlip
+
+    func makeNSView(context: Context) -> FlippedHostView {
+        let view = FlippedHostView()
+        view.wantsLayer = true
+        view.layer?.addSublayer(flip.root)
+        return view
+    }
+
+    func updateNSView(_ view: FlippedHostView, context: Context) {
+        if flip.root.superlayer !== view.layer {
+            view.layer?.addSublayer(flip.root)
+        }
+    }
+
+    final class FlippedHostView: NSView {
+        override var isFlipped: Bool { true }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
 }
 #endif

@@ -1,4 +1,3 @@
-#if os(iOS) || CODA_STREAMING_TESTS
 //
 //  Created by Dimitrios Chatzieleftheriou on 05/08/2020.
 //  Copyright © 2020 Decimal. All rights reserved.
@@ -27,4 +26,3 @@ final class BufferContext {
         frameUsedCount = 0
     }
 }
-#endif

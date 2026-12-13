@@ -26,18 +26,12 @@ import Testing
         #expect(AggregateMode.base(order: order, candidates: []) == nil)
     }
 
-    @Test func onlyHigherRankedPlatformsAreTriedFirst() {
-        let order: [MusicProvider] = [.qq, .netease, .kugou]
-        #expect(PlaybackPlatforms.ranked(above: .kugou, in: order) == [.qq, .netease])
-        #expect(PlaybackPlatforms.ranked(above: .qq, in: order).isEmpty)
-        // A platform outside the order is outranked by all of it.
-        #expect(PlaybackPlatforms.ranked(above: .bodian, in: order) == order)
-    }
-
-    @Test func savedOrderKeepsEveryPlatformOnce() {
-        #expect(AggregateMode.normalized(["qq", "bodian", "qq", "unknown"])
-                == [.qq, .bodian, .netease, .kugou, .qishui])
-        #expect(AggregateMode.normalized([]) == MusicProvider.allCases)
+    @MainActor @Test func savedOrderKeepsEveryPlatformOnce() {
+        TestPlatformRegistry.withDefaults {
+            #expect(AggregateMode.normalized(["qq", "bodian", "qq", "unknown"])
+                    == [.qq, .bodian, .netease, .kugou, .qishui])
+            #expect(AggregateMode.normalized([]) == MusicProvider.allCases)
+        }
     }
 
     @Test func listeningModesAreKeptPerAccount() throws {
@@ -51,14 +45,16 @@ import Testing
     }
 
     @MainActor @Test func featuredCardsStillLoadingKeepTheirPlace() {
-        let home = AggregateProviderHome(provider: .netease, userID: "featured-slots")
-        #expect(home.awaitsDaily)
-        #expect(home.awaitsRadars)
-        #expect(home.awaitsFeaturedPlaylists)
-        let qishui = AggregateProviderHome(provider: .qishui, userID: "featured-slots")
-        #expect(!qishui.awaitsRadars)
-        #expect(!qishui.awaitsFeaturedPlaylists)
-        #expect(qishui.isLoadingScenes)
+        TestPlatformRegistry.withDefaults {
+            let home = AggregateProviderHome(provider: .netease, userID: "featured-slots")
+            #expect(home.awaitsDaily)
+            #expect(home.awaitsRadars)
+            #expect(home.awaitsFeaturedPlaylists)
+            let qishui = AggregateProviderHome(provider: .qishui, userID: "featured-slots")
+            #expect(!qishui.awaitsRadars)
+            #expect(!qishui.awaitsFeaturedPlaylists)
+            #expect(qishui.isLoadingScenes)
+        }
     }
 
     @Test func homeModulesCoverEachPlatformsSlots() {
@@ -75,7 +71,7 @@ import Testing
     }
 
     @MainActor @Test func identifiersFindTheirPlatform() async throws {
-        let api = PlatformMusicAPI.shared
+        let api = PlatformCatalogStore.shared
         let song = ProviderSong(id: 1, name: "a", artists: "b", album: "c", coverURL: nil, duration: 1,
                                 source: .qq, qqMid: "aggregate-test")
         let track = try api.register(song)
@@ -90,7 +86,7 @@ import Testing
 
     @MainActor @Test func mixDetailListsEachArtistOnce() throws {
         let tracks = try ["甲 / 乙", "乙", "丙"].enumerated().map { index, artists in
-            try PlatformMusicAPI.shared.register(ProviderSong(id: index, name: "n", artists: artists, album: "", coverURL: nil,
+            try PlatformCatalogStore.shared.register(ProviderSong(id: index, name: "n", artists: artists, album: "", coverURL: nil,
                                                               duration: 1, source: .qq, qqMid: "aggregate-artists-\(index)"))
         }
         #expect(AggregateHomeModel.artists(in: tracks) == "甲、乙、丙")
@@ -104,26 +100,28 @@ import Testing
     }
 
     @MainActor @Test func chartsOfEveryPlatformTakeTurnsAndSurviveAFailure() async throws {
-        func chart(_ id: Int) throws -> ToplistItem {
-            try JSONDecoder().decode(ToplistItem.self, from: Data(#"{"id":\#(id),"name":"榜"}"#.utf8))
+        try await TestPlatformRegistry.withDefaults {
+            func chart(_ id: Int) throws -> ToplistItem {
+                try JSONDecoder().decode(ToplistItem.self, from: Data(#"{"id":\#(id),"name":"榜"}"#.utf8))
+            }
+            let model = HomeViewModel()
+            let lists: [MusicProvider: [ToplistItem]] = [
+                .netease: [try chart(1), try chart(3_778_678), try chart(2)],
+                .qq: [try chart(-1), try chart(-2)],
+            ]
+            struct Offline: Error {}
+            await model.loadToplists(of: [.netease, .qq, .kugou]) {
+                guard let charts = lists[MusicProviderContext.shared.current] else { throw Offline() }
+                return charts
+            }
+            #expect(model.toplists.map(\.id) == [3_778_678, -1, 1, -2, 2])
+            #expect(model.toplistProviders[-2] == .qq)
+            #expect(model.toplistProviders[2] == .netease)
+            #expect(model.failedToplistProviders == [.kugou])
+            #expect(!model.loadingModules.contains(.toplists))
+            // Leaving a platform removes its charts; a failed refresh keeps the others.
+            await model.loadToplists(of: [.qq]) { throw Offline() }
+            #expect(model.toplists.map(\.id) == [-1, -2])
         }
-        let model = HomeViewModel()
-        let lists: [MusicProvider: [ToplistItem]] = [
-            .netease: [try chart(1), try chart(3_778_678), try chart(2)],
-            .qq: [try chart(-1), try chart(-2)],
-        ]
-        struct Offline: Error {}
-        await model.loadToplists(of: [.netease, .qq, .kugou]) {
-            guard let charts = lists[MusicProviderContext.shared.current] else { throw Offline() }
-            return charts
-        }
-        #expect(model.toplists.map(\.id) == [3_778_678, -1, 1, -2, 2])
-        #expect(model.toplistProviders[-2] == .qq)
-        #expect(model.toplistProviders[2] == .netease)
-        #expect(model.failedToplistProviders == [.kugou])
-        #expect(!model.loadingModules.contains(.toplists))
-        // Leaving a platform removes its charts; a failed refresh keeps the others.
-        await model.loadToplists(of: [.qq]) { throw Offline() }
-        #expect(model.toplists.map(\.id) == [-1, -2])
     }
 }

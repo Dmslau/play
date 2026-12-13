@@ -54,9 +54,9 @@ import Testing
     }
 
     @Test func searchKeywordDropsBracketsAndUsesChineseScript() throws {
-        #expect(LyricsTitle.searchKeyword(for: try track("Summer", artist: "久石譲", seconds: 384)) == "Summer 久石让")
-        #expect(LyricsTitle.searchKeyword(for: try track("出现又离开 (Live)", artist: "梁博", seconds: 404)) == "出现又离开 梁博")
-        #expect(LyricsTitle.searchKeyword(for: try track("晴天 - 电影版", artist: "周杰伦", seconds: 269)) == "晴天 周杰伦")
+        #expect(RecordingTitle.searchKeyword(for: try track("Summer", artist: "久石譲", seconds: 384)) == "Summer 久石让")
+        #expect(RecordingTitle.searchKeyword(for: try track("出现又离开 (Live)", artist: "梁博", seconds: 404)) == "出现又离开 梁博")
+        #expect(RecordingTitle.searchKeyword(for: try track("晴天 - 电影版", artist: "周杰伦", seconds: 269)) == "晴天 周杰伦")
     }
 
     @Test func translatedTitleAndCatalogAliasNameTheSameSong() throws {
@@ -79,7 +79,7 @@ import Testing
 
         let river = try track("River Flows in You", artist: "Yiruma", artistID: 990_001, seconds: 218)
         #expect(!LyricsMatching.artistMatches(["李闰珉"], track: river))
-        LyricsArtistAliases.shared.store(["이루마", "李闰珉"], for: 990_001)
+        RecordingArtistAliases.shared.store(["이루마", "李闰珉"], for: 990_001)
         #expect(LyricsMatching.artistMatches(["李闰珉"], track: river))
         #expect(LyricsMatching.metadataScore(title: "River Flows in You (你的心河)", artists: ["李闰珉"],
                                              album: nil, duration: 218, track: river) != nil)
@@ -89,8 +89,8 @@ import Testing
         let river = try track("River Flows in You", artist: "Yiruma", artistID: 990_002, seconds: 218)
         let calls = Counter()
         let loader: @Sendable (Int) async throws -> [String] = { _ in await calls.increment(); return ["李闰珉"] }
-        await LyricsArtistAliases.shared.load(for: river, loader: loader)
-        await LyricsArtistAliases.shared.load(for: river, loader: loader)
+        await RecordingArtistAliases.shared.load(for: river, loader: loader)
+        await RecordingArtistAliases.shared.load(for: river, loader: loader)
         #expect(await calls.value == 1)
         #expect(LyricsMatching.artistMatches(["李闰珉"], track: river))
     }

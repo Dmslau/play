@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Storage sections shown inline in Settings. Dialogs and lifecycle work are
+/// The content of Settings › 存储空间. Dialogs and lifecycle work are
 /// hosted on the Form by `storageSpaceHost`, since iOS dismisses Section-hosted
 /// presentations when the List re-renders.
 @MainActor
@@ -70,20 +70,6 @@ struct StorageSpaceSections: View {
                     itemRow(item)
                 }
 
-                #if os(macOS)
-                LabeledContent {
-                    Picker("歌曲缓存上限", selection: $settings.audioCacheLimit) {
-                        Text("512 MB").tag(Int64(512) << 20)
-                        Text("2 GB").tag(Int64(2) << 30)
-                        Text("8 GB").tag(Int64(8) << 30)
-                        Text("不限").tag(Int64(0))
-                    }
-                    .labelsHidden()
-                    .fixedSize()
-                } label: {
-                    Label("歌曲缓存上限", systemImage: "slider.horizontal.3")
-                }
-                #else
                 Toggle(isOn: $settings.enableAudioCache) {
                     Label("歌曲缓存", systemImage: "slider.horizontal.3")
                 }
@@ -101,13 +87,12 @@ struct StorageSpaceSections: View {
                         Label("上限", systemImage: "arrow.up.to.line")
                     }
                 }
-                #endif
 
                 if let message = model.message ?? (model.snapshot?.partial == true ? String(localized: "部分存储信息不可用") : nil) {
                     Text(message).font(Theme.Typography.caption).foregroundStyle(.secondary).accessibilityAddTraits(.updatesFrequently)
                 }
             } header: {
-                Text("存储空间")
+                SettingsPageHeader("存储空间")
             } footer: {
                 VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
                     Text("可删除的项目会在需要时重新获取或生成；最近 10 分钟内写入的歌曲与临时文件会暂时保留。账号资料在退出登录后删除，下载索引随已下载歌曲一同删除。")
@@ -120,7 +105,6 @@ struct StorageSpaceSections: View {
     }
 
     private var busy: Bool { model.isLoading || model.isClearing }
-    #if os(iOS)
     /// Tag 0 is the automatic limit; the rest are megabytes.
     private var cacheLimitSelection: Binding<Int> {
         Binding(get: { settings.audioCacheAutomatic ? 0 : settings.audioCacheSizeMB },
@@ -138,7 +122,6 @@ struct StorageSpaceSections: View {
         }
         return sizes
     }
-    #endif
     private var deviceName: String {
         #if os(macOS)
         return "Mac"
@@ -150,10 +133,7 @@ struct StorageSpaceSections: View {
         guard let snapshot = model.snapshot, !snapshot.unavailableCategories.contains(category) else { return "—" }
         return format(snapshot[category])
     }
-    private func format(_ bytes: Int64) -> String {
-        if bytes == 0 { return String(localized: "0 KB") }
-        return ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
-    }
+    private func format(_ bytes: Int64) -> String { ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }
     private func capacityText(_ capacity: DeviceStorageCapacity) -> some View {
         Text("已用 \(format(capacity.used))，共 \(format(capacity.total))")
             .font(Theme.Typography.secondary).foregroundStyle(.secondary).monospacedDigit()
@@ -231,11 +211,6 @@ private struct StorageSpaceHost: ViewModifier {
                     await model.reload()
                 }
             }
-            #if os(macOS)
-            .onChange(of: settings.audioCacheLimit) { _, _ in
-                Task { await model.reload() }
-            }
-            #else
             .task(id: [settings.enableAudioCache ? (settings.audioCacheAutomatic ? -1 : settings.audioCacheSizeMB) : 0]) {
                 guard settings.enableAudioCache else { await DownloadManager.shared.refreshCachedTracks(); return }
                 let limit = await settings.effectiveAudioCacheSizeMB(refresh: true)
@@ -244,7 +219,6 @@ private struct StorageSpaceHost: ViewModifier {
                 await DownloadManager.shared.refreshCachedTracks()
                 await model.reload()
             }
-            #endif
     }
 }
 

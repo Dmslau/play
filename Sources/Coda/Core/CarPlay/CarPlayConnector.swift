@@ -525,7 +525,7 @@ public final class CarPlayConnector: NSObject {
                 return
             }
             do {
-                let tracks = try await NeteaseAPI.intelligenceList(songID: seed, playlistID: likedList.id)
+                let tracks = try await MusicLibrary.intelligenceList(songID: seed, playlistID: likedList.id)
                 guard !tracks.isEmpty else {
                     ToastCenter.shared.show(String(localized: "心动模式暂时不可用"))
                     return

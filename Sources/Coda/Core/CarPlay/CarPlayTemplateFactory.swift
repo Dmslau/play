@@ -358,7 +358,7 @@ enum CarPlayRecommendFeature {
 
 // MARK: - Radar playlists / new albums / recommended artists
 
-typealias CarPlayRadarPlaylist = NeteaseAPI.RadarPlaylist
+typealias CarPlayRadarPlaylist = RadarPlaylist
 
 extension CarPlayTemplateFactory {
     /// The "Today's Picks" section at the top of the Recommend tab — three feature entry rows.

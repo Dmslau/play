@@ -1,12 +1,6 @@
 import Combine
 import Foundation
 
-/// Where one platform keeps one kind of playlist.
-enum ExploreFeed: Hashable {
-    case recommended, highQuality
-    case netease(String), qq(Int), kugou(KugouMusicAPI.PlaylistSort), bodian(Int)
-}
-
 /// One kind of playlist, gathered from every platform that offers it.
 struct ExploreCategory: Identifiable, Equatable {
     struct Source: Hashable {
@@ -18,74 +12,40 @@ struct ExploreCategory: Identifiable, Equatable {
     var sources: [Source]
     var id: String { title }
 
-    private static let neteaseStyles = [
-        "华语", "流行", "摇滚", "民谣", "电子", "轻音乐", "说唱", "爵士", "古典",
-        "影视原声", "ACG", "古风", "怀旧", "治愈", "放松", "伤感", "快乐",
-        "学习", "工作", "运动", "驾车", "夜晚",
-    ]
-
     /// Platforms name the same kind differently; the shelf uses one name for all.
     private static let aliases = [
         "国语": "华语", "电音": "电子", "嘻哈": "说唱", "动漫": "ACG", "老歌": "怀旧", "官方歌单": "官方",
     ]
 
-    /// `qqCategories` come from the server; they join existing shelves or follow them.
-    static func all(of providers: [MusicProvider], qqCategories: [QQMusicCatalogOption] = []) -> [ExploreCategory] {
+    /// Each platform's shelves (`PlatformExplore`), tier by tier; shelves with one name join.
+    @MainActor
+    static func all(of providers: [MusicProvider]) -> [ExploreCategory] {
+        let shelves = providers.flatMap { provider in
+            ((provider.platform as? any PlatformExplore)?.exploreShelves ?? []).map { (provider, $0) }
+        }
         var result: [ExploreCategory] = []
-        func add(_ title: String, _ provider: MusicProvider, _ feed: ExploreFeed) {
-            let title = aliases[title] ?? title
-            let source = Source(provider: provider, feed: feed)
-            if let index = result.firstIndex(where: { $0.title == title }) {
-                // Two of one platform's kinds may share a name here; the first one stands.
-                if !result[index].sources.contains(where: { $0.provider == provider }) { result[index].sources.append(source) }
-            } else {
-                result.append(.init(title: title, sources: [source]))
+        for tier in [ExploreTier.recommended, .popular, .curated, .styles] {
+            for (provider, shelf) in shelves where shelf.tier == tier {
+                let title = aliases[shelf.title] ?? shelf.title
+                let source = Source(provider: provider, feed: shelf.feed)
+                if let index = result.firstIndex(where: { $0.title == title }) {
+                    // Two of one platform's kinds may share a name here; the first one stands.
+                    if !result[index].sources.contains(where: { $0.provider == provider }) { result[index].sources.append(source) }
+                } else {
+                    result.append(.init(title: title, sources: [source]))
+                }
             }
         }
-        for provider in providers {
-            add("推荐歌单", provider, provider == .kugou ? .kugou(.recommended) : .recommended)
-        }
-        if providers.contains(.netease) {
-            add("热门歌单", .netease, .netease("全部"))
-        }
-        if providers.contains(.kugou) {
-            add("热门歌单", .kugou, .kugou(.hottest))
-        }
-        if providers.contains(.netease) {
-            add("精品歌单", .netease, .highQuality)
-            add("官方", .netease, .netease("官方"))
-        }
-        if providers.contains(.kugou) {
-            add("最新", .kugou, .kugou(.newest))
-            add("热藏", .kugou, .kugou(.mostCollected))
-            add("飙升", .kugou, .kugou(.rising))
-        }
-        if providers.contains(.netease) {
-            for style in neteaseStyles { add(style, .netease, .netease(style)) }
-        }
-        if providers.contains(.bodian) {
-            for category in BodianMusicAPI.playlistCategories { add(category.name, .bodian, .bodian(category.id)) }
-        }
-        if providers.contains(.qq) {
-            for category in qqCategories { add(category.name, .qq, .qq(category.id)) }
-        }
-        return result.map { category in
-            var category = category
-            category.sources.sort { order(of: $0.provider, in: providers) < order(of: $1.provider, in: providers) }
-            return category
-        }
-    }
-
-    private static func order(of provider: MusicProvider, in providers: [MusicProvider]) -> Int {
-        providers.firstIndex(of: provider) ?? providers.count
+        return result
     }
 }
 
-/// The categories of the aggregated platforms. QQ lists its own on request.
+/// The categories of the aggregated platforms. Some platforms list theirs on request.
 @MainActor
 final class ExploreCatalog: ObservableObject {
     static let shared = ExploreCatalog()
-    @Published private var qqCategories: [QQMusicCatalogOption] = []
+    /// Changes when a platform's categories arrive.
+    @Published private var revision = 0
     private let gate = PanelRefreshGate()
 
     /// Guests browse the platform they chose.
@@ -95,32 +55,22 @@ final class ExploreCatalog: ObservableObject {
         return AccountStore.shared.hasAuthCookie ? [] : [AccountStore.shared.provider]
     }
 
-    var categories: [ExploreCategory] { ExploreCategory.all(of: Self.providers, qqCategories: qqCategories) }
+    var categories: [ExploreCategory] { ExploreCategory.all(of: Self.providers) }
 
     func category(titled title: String) -> ExploreCategory? { categories.first { $0.title == title } }
 
-    /// Without the answer QQ still takes part in 「推荐歌单」; the next visit asks again.
+    /// Without the answer a platform still takes part in 「推荐歌单」; the next visit asks again.
     func load() async {
-        guard Self.providers.contains(.qq), let ticket = gate.begin(key: "qq", lifetime: 3600) else { return }
-        await Task {
-            let fresh = try? await MusicProviderContext.scope(.qq) { try await QQMusicAPI.shared.playlistCategories() }
-            if let fresh, gate.accepts(ticket), fresh.map(\.id) != qqCategories.map(\.id) { qqCategories = fresh }
-            gate.finish(ticket, success: fresh != nil)
-        }.value
+        for provider in Self.providers {
+            guard let explore = provider.platform as? any PlatformExplore,
+                  let ticket = gate.begin(key: provider.rawValue, lifetime: 3600) else { continue }
+            await Task {
+                let changed = await MusicProviderContext.scope(provider) { await explore.refreshExploreShelves() }
+                if changed == true, gate.accepts(ticket) { revision += 1 }
+                gate.finish(ticket, success: changed != nil)
+            }.value
+        }
     }
-}
-
-/// Where a platform's next page starts.
-struct ExploreCursor: Equatable {
-    var offset = 0
-    var before = 0
-    var exposureIDs: [UInt64] = []
-}
-
-struct ExplorePage {
-    var playlists: [PlaylistSummary]
-    /// Nil after the last page.
-    var next: ExploreCursor?
 }
 
 /// One category's playlists, page by page from all its platforms at once.
@@ -250,39 +200,7 @@ final class ExploreCategoryModel: ObservableObject {
     }
 
     static func request(_ source: ExploreCategory.Source, _ cursor: ExploreCursor) async throws -> ExplorePage {
-        try await MusicProviderContext.scope(source.provider) {
-            let api = PlatformMusicAPI.shared
-            let size = 50
-            var next = cursor
-            next.offset += size
-            switch source.feed {
-            case .recommended where source.provider == .qishui:
-                let page = try await api.qishuiFeaturedPlaylists(excluding: cursor.exposureIDs)
-                var seen = Set(cursor.exposureIDs)
-                let fresh = page.exposureIDs.filter { seen.insert($0).inserted }
-                next.exposureIDs += fresh
-                return .init(playlists: page.playlists, next: page.hasMore && !fresh.isEmpty ? next : nil)
-            case .recommended:
-                return .init(playlists: try await NeteaseAPI.personalizedPlaylists(limit: 100), next: nil)
-            case .highQuality:
-                let page = try await NeteaseAPI.highQualityPlaylists(before: cursor.before)
-                next.before = page.lasttime ?? 0
-                return .init(playlists: page.playlists, next: page.more == true && next.before != cursor.before ? next : nil)
-            case .netease(let category):
-                let page = try await NeteaseAPI.topPlaylists(category: category, limit: size, offset: cursor.offset)
-                return .init(playlists: page.playlists, next: page.more == true && next.offset < 500 ? next : nil)
-            case .qq(let id):
-                // QQ counts pages.
-                let page = try await api.qqCategoryPlaylists(id: id, page: cursor.offset)
-                next.offset = cursor.offset + 1
-                return .init(playlists: page.items, next: page.more && !page.items.isEmpty ? next : nil)
-            case .kugou(let sort):
-                // 酷狗分类每次固定返回 40 个，没有下一页。
-                return .init(playlists: try await api.kugouSortedPlaylists(sort), next: nil)
-            case .bodian(let id):
-                let page = try await api.bodianCategoryPlaylists(id: id, limit: size, offset: cursor.offset)
-                return .init(playlists: page.playlists, next: page.hasMore ? next : nil)
-            }
-        }
+        guard let explore = source.provider.platform as? any PlatformExplore else { throw MusicProviderError.unsupported }
+        return try await MusicProviderContext.scope(source.provider) { try await explore.explorePage(source.feed, cursor: cursor) }
     }
 }

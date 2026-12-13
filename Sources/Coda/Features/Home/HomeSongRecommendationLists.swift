@@ -39,12 +39,7 @@ final class HomeSongSuggestionsModel: ObservableObject {
 
         @MainActor
         static func current(_ account: AccountStore) -> Context {
-            let key: String?
-            if account.provider == .netease {
-                key = account.authenticatedAccountID.map { "netease:\($0)" }
-            } else {
-                key = account.isLoggedIn ? "\(account.provider.rawValue):\(account.displayUserID)" : nil
-            }
+            let key = account.accountKey
             return .init(accountKey: key, uid: account.authenticatedAccountID,
                          likedIDs: key == nil ? [] : account.likedTrackIDs.sorted())
         }
@@ -118,7 +113,7 @@ final class HomeSongSuggestionsModel: ObservableObject {
         guard !ids.isEmpty else { return ([], false) }
         return await withTaskGroup(of: (Int, [Track]?).self) { group in
             for (index, id) in ids.enumerated() {
-                group.addTask { (index, try? await NeteaseAPI.similarSongs(id: id, limit: 12)) }
+                group.addTask { (index, try? await MusicLibrary.similarSongs(id: id, limit: 12)) }
             }
             var results: [Int: [Track]] = [:]
             for await (index, tracks) in group {
@@ -131,14 +126,14 @@ final class HomeSongSuggestionsModel: ObservableObject {
     private static func songSuggestions(context: Context, currentTrack: Track?) async -> (seed: Track?, tracks: [Track], failed: Bool) {
         var source = currentTrack
         if source == nil, context.accountKey != nil {
-            source = try? await NeteaseAPI.playRecords(uid: context.uid ?? 0, week: true).first?.song
+            source = try? await MusicLibrary.playRecords(uid: context.uid ?? 0, week: true).first?.song
         }
         if source == nil, let id = context.likedIDs.first {
-            source = try? await NeteaseAPI.songDetails(ids: [id]).songs.first
+            source = try? await MusicLibrary.songDetails(ids: [id]).songs.first
         }
         guard let source else { return (nil, [], false) }
         do {
-            return (source, try await NeteaseAPI.similarSongs(id: source.id, limit: 12), false)
+            return (source, try await MusicLibrary.similarSongs(id: source.id, limit: 12), false)
         } catch {
             return (source, [], true)
         }

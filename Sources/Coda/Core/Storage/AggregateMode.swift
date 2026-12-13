@@ -39,12 +39,21 @@ final class AggregateMode: ObservableObject {
         disabledProviders = Set((defaults.stringArray(forKey: Self.disabledKey) ?? []).compactMap(MusicProvider.init(rawValue:)))
         guestProviders = Set((defaults.stringArray(forKey: Self.guestKey) ?? []).compactMap(MusicProvider.init(rawValue:)))
         order = Self.normalized(defaults.stringArray(forKey: Self.orderKey) ?? [])
+        registryObserver = NotificationCenter.default.addObserver(forName: PlatformRegistry.didChange, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                let shared = AggregateMode.shared
+                shared.order = Self.normalized(shared.defaults.stringArray(forKey: Self.orderKey) ?? shared.order.map(\.rawValue))
+            }
+        }
     }
 
-    /// Saved order first; platforms added later go to the end.
+    private var registryObserver: NSObjectProtocol?
+
+    /// Saved order first; platforms added later go to the end. Platforms no
+    /// plugin serves now are left out (their place is kept in the saved order).
     nonisolated static func normalized(_ saved: [String]) -> [MusicProvider] {
         var result: [MusicProvider] = []
-        for provider in saved.compactMap(MusicProvider.init(rawValue:)) where !result.contains(provider) {
+        for provider in saved.compactMap(MusicProvider.init(rawValue:)) where !result.contains(provider) && provider.isAvailable {
             result.append(provider)
         }
         return result + MusicProvider.allCases.filter { !result.contains($0) }
@@ -67,7 +76,9 @@ final class AggregateMode: ObservableObject {
         let next = Self.normalized(providers.map(\.rawValue))
         guard next != order else { return }
         order = next
-        defaults.set(next.map(\.rawValue), forKey: Self.orderKey)
+        // Platforms not served now keep their saved place at the end.
+        let absent = (defaults.stringArray(forKey: Self.orderKey) ?? []).filter { raw in !next.contains { $0.rawValue == raw } }
+        defaults.set(next.map(\.rawValue) + absent, forKey: Self.orderKey)
         account.objectWillChange.send()
     }
 
@@ -216,24 +227,26 @@ final class AggregateMode: ObservableObject {
         }
         do {
             try await MusicProviderContext.scope(provider) {
-                if provider == .qq, await QQMusicAuth.shared.refreshCredentialIfNeeded() {
-                    manager.syncLiveSession(of: .qq)
+                let before = provider.platform.sessionCredentials
+                await provider.platform.prepareSession()
+                if provider.platform.sessionCredentials != before {
+                    manager.syncLiveSession(of: provider)
                 }
                 let uid = Int(userID) ?? 0
-                let playlists = try await NeteaseAPI.userPlaylists(uid: uid)
+                let playlists = try await MusicLibrary.userPlaylists(uid: uid)
                 guard accepts(ticket, gate, provider, userID) else { return }
                 libraries[provider]?.playlists = playlists
                 account.objectWillChange.send()
                 let liked: [Int]
                 if provider == .netease || provider == .qq {
-                    liked = try await NeteaseAPI.likedTrackIDs(uid: uid)
+                    liked = try await MusicLibrary.likedTrackIDs(uid: uid)
                 } else if let list = playlists.first(where: \.isLikedSongsList) {
-                    liked = try await NeteaseAPI.playlistDetail(id: list.id).playlist.tracks.map(\.id)
+                    liked = try await MusicLibrary.playlistDetail(id: list.id).playlist.tracks.map(\.id)
                 } else { liked = [] }
                 guard accepts(ticket, gate, provider, userID) else { return }
                 if pendingLikes.isEmpty { libraries[provider]?.likedIDs = Set(liked) }
                 if provider != .netease, let current = libraries[provider]?.playlists {
-                    let covered = current.map(PlatformMusicAPI.shared.applyingLikedCover)
+                    let covered = current.map(PlatformCatalogStore.shared.applyingLikedCover)
                     if covered != current { libraries[provider]?.playlists = covered }
                 }
                 libraries[provider]?.error = nil
@@ -270,11 +283,11 @@ final class AggregateMode: ObservableObject {
         return provider == .qishui || owns(creatorID: playlist.creator?.userId, on: provider)
     }
 
-    /// NetEase reports its own user IDs; the other platforms' lists carry the active profile.
+    /// NetEase reports its own user IDs; the other platforms' lists carry their account in use.
     func owns(creatorID: Int?, on provider: MusicProvider) -> Bool {
         guard let creatorID else { return false }
         if provider == .netease, provider != account.provider { return String(creatorID) == libraries[.netease]?.userID }
-        return creatorID == account.profile?.userId
+        return creatorID == PlatformCatalogStore.account(on: provider)?.userId
     }
 
     // MARK: - Favorites
@@ -301,7 +314,7 @@ final class AggregateMode: ObservableObject {
         let userID = libraries[provider]?.userID
         set(trackID, liked: like, on: provider)
         do {
-            try await MusicProviderContext.scope(provider) { try await NeteaseAPI.likeTrack(id: trackID, like: like) }
+            try await MusicProviderContext.scope(provider) { try await MusicLibrary.likeTrack(id: trackID, like: like) }
         } catch {
             guard libraries[provider]?.userID == userID else { return }
             set(trackID, liked: !like, on: provider)

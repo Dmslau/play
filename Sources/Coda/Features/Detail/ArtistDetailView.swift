@@ -33,65 +33,47 @@ struct ArtistDetailView: View {
     }
 
     var body: some View {
-        ProfileDetailPage(artworkBackdropURL: artist?.picUrl, usesArtworkBackdrop: true) {
+        Group {
             if let artist {
-                profileHeader(artist)
-                if !hotSongs.isEmpty {
-                    SectionHeader(title: "热门单曲", action: {
-                    openDestination(.artistSection(artistID, .songs))
-                })
+                SongCollectionSplitPage {
+                    profileHeader(artist)
+                } content: {
+                    if !hotSongs.isEmpty {
+                        SectionHeader(title: "热门单曲", action: {
+                            openDestination(.artistSection(artistID, .songs))
+                        })
                         .padding(.horizontal, layout.contentInset)
+                        .padding(.top, usesPhoneHeader ? 0 : Theme.Spacing.small)
+                        hotSongsShelf
+                    }
+                    shelves
                 }
             } else if isLoading {
-                loadingHeader
-                SkeletonView(cornerRadius: 4)
-                    .frame(width: 100, height: 22)
-                    .padding(.horizontal, layout.contentInset)
-                    .accessibilityHidden(true)
-                MusicLibraryLoadingView(rowsPerColumn: 7, scrollsHorizontally: true,
-                                        showsHorizontalPanel: !usesPhoneHeader)
-            } else if let errorMessage {
-                ErrorStateView(message: errorMessage) { Task { await load() } }
-                    .frame(minHeight: 400)
-            }
-
-            if !hotSongs.isEmpty {
-                hotSongsShelf
-            }
-            if !albums.isEmpty {
-                SectionHeader(title: "专辑", action: {
-                    openDestination(.artistSection(artistID, .albums))
-                })
-                    .padding(.horizontal, layout.contentInset)
-                ProfileDetailCoverShelf(itemCount: albums.count, resetKey: artistID, loading: albumLoading) { visibleCount in
-                    ForEach(albums.prefix(visibleCount)) { album in albumCard(album) }
+                SongCollectionSplitPage {
+                    loadingHeader
+                } content: {
+                    SkeletonView(cornerRadius: 4)
+                        .frame(width: 100, height: 22)
+                        .padding(.horizontal, layout.contentInset)
+                        .padding(.top, usesPhoneHeader ? 0 : Theme.Spacing.small)
+                        .accessibilityHidden(true)
+                    MusicLibraryLoadingView(rowsPerColumn: 7,
+                                            scrollsHorizontally: true,
+                                            showsHorizontalPanel: false)
                 }
-            }
-            if !epsAndSingles.isEmpty {
-                SectionHeader(title: "EP 与单曲", action: {
-                    openDestination(.artistSection(artistID, .singles))
-                })
-                    .padding(.horizontal, layout.contentInset)
-                ProfileDetailCoverShelf(itemCount: epsAndSingles.count, resetKey: artistID, loading: albumLoading) { visibleCount in
-                    ForEach(epsAndSingles.prefix(visibleCount)) { album in albumCard(album) }
-                }
-            }
-            if !similar.isEmpty {
-                SectionHeader(title: "相似歌手", action: {
-                    openDestination(.artistSection(artistID, .similar))
-                })
-                    .padding(.horizontal, layout.contentInset)
-                ProfileDetailCoverShelf(itemCount: similar.count, resetKey: similar.first?.id) { visibleCount in
-                    ForEach(similar.prefix(visibleCount)) { sim in
-                        NavigationLink(value: Destination.artist(sim.id)) {
-                            ProfileDetailArtistCardBody(artist: sim)
+            } else {
+                ScenePreservingScrollView {
+                    VStack(alignment: .leading, spacing: layout.sectionSpacing) {
+                        if let errorMessage {
+                            ErrorStateView(message: errorMessage) { Task { await load() } }
+                                .frame(minHeight: 400)
                         }
-                        .buttonStyle(.interactiveCard)
+                        PlayerClearanceSpacer()
                     }
                 }
             }
-            PlayerClearanceSpacer()
         }
+        .modifier(DetailArtworkBackground(artworkURL: artist?.picUrl))
         .loadingCrossfade(artist == nil && isLoading)
         .musicLibraryNavigationTitle(artist?.name ?? String(localized: "歌手"), enabled: true)
         #if os(iOS)
@@ -105,17 +87,55 @@ struct ArtistDetailView: View {
         }
     }
 
+    /// Album, single, and similar-artist shelves below the hot songs.
+    @ViewBuilder
+    private var shelves: some View {
+        if !albums.isEmpty {
+            SectionHeader(title: "专辑", action: {
+                openDestination(.artistSection(artistID, .albums))
+            })
+                .padding(.horizontal, layout.contentInset)
+            ProfileDetailCoverShelf(itemCount: albums.count, resetKey: artistID, loading: albumLoading) { visibleCount in
+                ForEach(albums.prefix(visibleCount)) { album in albumCard(album) }
+            }
+        }
+        if !epsAndSingles.isEmpty {
+            SectionHeader(title: "EP 与单曲", action: {
+                openDestination(.artistSection(artistID, .singles))
+            })
+                .padding(.horizontal, layout.contentInset)
+            ProfileDetailCoverShelf(itemCount: epsAndSingles.count, resetKey: artistID, loading: albumLoading) { visibleCount in
+                ForEach(epsAndSingles.prefix(visibleCount)) { album in albumCard(album) }
+            }
+        }
+        if !similar.isEmpty {
+            SectionHeader(title: "相似歌手", action: {
+                openDestination(.artistSection(artistID, .similar))
+            })
+                .padding(.horizontal, layout.contentInset)
+            ProfileDetailCoverShelf(itemCount: similar.count, resetKey: similar.first?.id) { visibleCount in
+                ForEach(similar.prefix(visibleCount)) { sim in
+                    NavigationLink(value: Destination.artist(sim.id)) {
+                        ProfileDetailArtistCardBody(artist: sim)
+                    }
+                    .buttonStyle(.interactiveCard)
+                }
+            }
+        }
+    }
+
     private var albumLoading: HorizontalPageLoading {
         albumPages.loading { limit, offset in
-            let result = try await NeteaseAPI.artistAlbums(id: artistID, limit: limit, offset: offset)
+            let result = try await MusicLibrary.artistAlbums(id: artistID, limit: limit, offset: offset)
             return HorizontalRemotePage(items: result.hotAlbums,
                                         hasMore: result.more ?? (result.hotAlbums.count == limit))
         }
     }
 
     private var hotSongsShelf: some View {
+        // A paged horizontal shelf on every width, like the album shelves below.
         MusicTrackPanel(tracks: hotSongs, scrollsHorizontally: true,
-                                  showsHorizontalPanel: !usesPhoneHeader, source: .artist(artistID),
+                        showsHorizontalPanel: false, source: .artist(artistID),
                                   context: artist.map { .artist(id: artistID, name: $0.name) })
     }
 
@@ -140,34 +160,34 @@ struct ArtistDetailView: View {
         }
         errorMessage = nil
         do {
-            let response = try await NeteaseAPI.artist(id: artistID)
+            let response = try await MusicLibrary.artist(id: artistID)
             guard refreshGate.accepts(ticket), binding == MusicProviderContext.shared.authenticationKey else { return }
             artist = response.artist
             hotSongs = response.hotSongs
             isFollowed = response.artist.followed || account.likedArtists.contains { $0.id == artistID }
             isLoading = false
 
-            if provider == .qq, account.isLoggedIn(on: provider) {
-                let followed = try? await MusicProviderContext.scope(.qq) { try await PlatformMusicAPI.shared.qqArtistFollowed(id: artistID) }
+            if let following = provider.platform as? any PlatformArtistFollowState, account.isLoggedIn(on: provider) {
+                let followed = try? await MusicProviderContext.scope(provider) { try await following.isArtistFollowed(id: artistID) }
                 guard refreshGate.accepts(ticket), binding == MusicProviderContext.shared.authenticationKey else { return }
                 if let followed { isFollowed = followed }
             } else if provider == account.provider, account.isLoggedIn {
                 await account.refreshSublists(force: force)
                 guard refreshGate.accepts(ticket), binding == MusicProviderContext.shared.authenticationKey else { return }
                 isFollowed = account.likedArtists.contains {
-                    $0.id == artistID || (provider == .kugou && $0.name == response.artist.name)
+                    $0.id == artistID || (provider.descriptor.followsArtistsByName && $0.name == response.artist.name)
                 } || response.artist.followed
             }
             isLoadingFollow = false
 
             do {
-                let result = try await NeteaseAPI.artistAlbums(id: artistID, limit: 60)
+                let result = try await MusicLibrary.artistAlbums(id: artistID, limit: 60)
                 guard refreshGate.accepts(ticket), binding == MusicProviderContext.shared.authenticationKey else { return }
                 albumPages.replace(result.hotAlbums, hasMore: result.more ?? (result.hotAlbums.count == 60))
             }
             catch { errorMessage = error.localizedDescription }
             if account.isLoggedIn(on: provider) && provider.supports(.similarArtists) {
-                if let result = try? await NeteaseAPI.similarArtists(id: artistID) {
+                if let result = try? await MusicLibrary.similarArtists(id: artistID) {
                     guard refreshGate.accepts(ticket), binding == MusicProviderContext.shared.authenticationKey else { return }
                     similar = result
                 }
@@ -191,11 +211,20 @@ struct ArtistDetailView: View {
             title: artist.name,
             subtitle: artist.alias.isEmpty ? String(localized: "歌手") : artist.alias.joined(separator: " / "),
             avatarURL: nil,
-            metadataText: provider == .netease ? "\(artist.musicSize) 首歌曲 · \(artist.albumSize) 张专辑" : "\(hotSongs.count) 首热门歌曲",
-            circularArtwork: true, showsAvatar: false
+            metadataText: catalogText(artist),
+            showsAvatar: false
         ) {
             detailActions(artist)
         }
+    }
+
+    /// The artist's whole catalog where the platform counts it, else the songs shown here.
+    private func catalogText(_ artist: ArtistSummary) -> String {
+        if artist.musicSize > 0, artist.albumSize > 0 {
+            return String(localized: "\(artist.musicSize) 首歌曲 · \(artist.albumSize) 张专辑")
+        }
+        if artist.musicSize > 0 { return String(localized: "\(artist.musicSize) 首歌曲") }
+        return String(localized: "\(hotSongs.count) 首热门歌曲")
     }
 
     private func page(_ artist: ArtistSummary) -> PlatformPage {
@@ -247,7 +276,7 @@ struct ArtistDetailView: View {
         Task {
             defer { isUpdatingFollow = false }
             do {
-                try await NeteaseAPI.subscribeArtist(id: artistID, subscribe: target)
+                try await MusicLibrary.subscribeArtist(id: artistID, subscribe: target)
                 guard binding == MusicProviderContext.shared.authenticationKey else { return }
                 isFollowed = target
                 ToastCenter.shared.show(isFollowed ? String(localized: "已关注歌手") : String(localized: "已取消关注"))
@@ -260,7 +289,7 @@ struct ArtistDetailView: View {
     }
 
     private var loadingHeader: some View {
-        MusicLibraryHeaderSkeleton(circularCover: true)
+        MusicLibraryHeaderSkeleton(artistHero: true)
     }
 }
 
@@ -319,7 +348,7 @@ struct ArtistSectionView: View {
                     if section == .songs {
                         MusicLibraryLoadingView(rowsPerColumn: songs.isEmpty ? 6 : 2)
                     } else {
-                        MusicLibraryCardLoadingView(circularCover: section == .similar)
+                        MusicLibraryCardLoadingView()
                     }
                 } else if let error {
                     ErrorStateView(message: error) { Task { await loadMore() } }
@@ -349,9 +378,10 @@ struct ArtistSectionView: View {
         do {
             switch section {
             case .songs:
-                if AccountStore.shared.provider(for: artistID) == .qishui {
-                    let page = try await MusicProviderContext.scope(.qishui) {
-                        try await PlatformMusicAPI.shared.qishuiArtistTracks(id: artistID, limit: 50, offset: offset)
+                let owner = AccountStore.shared.provider(for: artistID)
+                if let catalog = owner.platform as? any PlatformArtistTracks {
+                    let page = try await MusicProviderContext.scope(owner) {
+                        try await catalog.artistTracks(id: artistID, limit: 50, offset: offset)
                     }
                     try Task.checkCancellation()
                     artistName = page.name
@@ -359,19 +389,19 @@ struct ArtistSectionView: View {
                     offset += page.tracks.count
                     hasMore = page.hasMore && !page.tracks.isEmpty
                 } else {
-                    let result = try await NeteaseAPI.artist(id: artistID)
+                    let result = try await MusicLibrary.artist(id: artistID)
                     try Task.checkCancellation()
                     artistName = result.artist.name
                     songs = result.hotSongs
                     hasMore = false
                 }
             case .similar:
-                let result = try await NeteaseAPI.similarArtists(id: artistID)
+                let result = try await MusicLibrary.similarArtists(id: artistID)
                 try Task.checkCancellation()
                 artists = result
                 hasMore = false
             case .albums, .singles:
-                let result = try await NeteaseAPI.artistAlbums(id: artistID, limit: 60, offset: offset)
+                let result = try await MusicLibrary.artistAlbums(id: artistID, limit: 60, offset: offset)
                 try Task.checkCancellation()
                 let existing = Set(albums.map(\.id))
                 albums += result.hotAlbums.filter {

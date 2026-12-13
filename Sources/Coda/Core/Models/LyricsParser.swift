@@ -20,6 +20,20 @@ struct LyricLine: Identifiable, Hashable {
     /// Per-word timings for karaoke highlighting; nil when only line-level
     /// (lrc) timing is available.
     var words: [LyricWord]?
+    /// Background vocals sung alongside this line (TTML `x-bg`), shown
+    /// smaller under the main text.
+    var background: LyricBackground?
+}
+
+struct LyricBackground: Hashable {
+    let text: String
+    let words: [LyricWord]?
+    let translation: String?
+
+    /// The background part as a line of its own, for the shared renderer.
+    func line(id: Int, time: TimeInterval) -> LyricLine {
+        LyricLine(id: id, time: time, text: text, words: words)
+    }
 }
 
 struct ParsedLyrics: Hashable {
@@ -64,11 +78,17 @@ enum LyricsParser {
     }
 
     private static func adapt(_ line: TimedLyricLine, id: Int, wordTiming: Bool) -> LyricLine {
-        LyricLine(id: id, time: line.time, text: line.text,
-            translation: line.translation, romaji: line.romanization,
-            words: wordTiming && !line.syllables.isEmpty ? line.syllables.map {
+        func words(_ syllables: [LyricSyllable]) -> [LyricWord]? {
+            wordTiming && !syllables.isEmpty ? syllables.map {
                 LyricWord(text: $0.text, start: $0.startTime, duration: $0.endTime - $0.startTime)
-            } : nil)
+            } : nil
+        }
+        return LyricLine(id: id, time: line.time, text: line.text,
+            translation: line.translation, romaji: line.romanization,
+            words: words(line.syllables),
+            background: line.backgroundVocal.map {
+                LyricBackground(text: $0.text, words: words($0.syllables), translation: $0.translation)
+            })
     }
 
     /// Credit and notice lines ("作词：X", "Producer: Y", "Lyrics by Z",
@@ -108,9 +128,9 @@ enum LyricsParser {
     /// counts, so a sung line that merely mentions the title stays.
     static func isTitleHeader(_ text: String, track: Track) -> Bool {
         guard text.contains(where: { "-—–－".contains($0) }) else { return false }
-        let key = LyricsMatching.normalized(text)
-        let title = LyricsMatching.normalized(track.name)
-        let artists = track.artists.map { LyricsMatching.normalized($0.name) }.filter { !$0.isEmpty }
+        let key = RecordingMatcher.normalized(text)
+        let title = RecordingMatcher.normalized(track.name)
+        let artists = track.artists.map { RecordingMatcher.normalized($0.name) }.filter { !$0.isEmpty }
         guard !title.isEmpty, let primary = artists.first,
               key.count <= title.count + artists.reduce(0, { $0 + $1.count }) + 12 else { return false }
         return (key.hasPrefix(title) && key.dropFirst(title.count).contains(primary))
@@ -169,7 +189,10 @@ enum LyricsParser {
         // Netease writes only credit lines as JSON inside YRC.
         let yrc = (response.yrc?.lyric ?? "").components(separatedBy: .newlines)
             .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("{") }.joined(separator: "\n")
-        var native = TimedLyricParser.parse(
+        // AMLL TTML carries its own vocalists, background vocals and
+        // annotations; the derived LRC/YRC would lose them.
+        let ttml = response.ttml?.lyric.map(TTMLLyricParser.parse) ?? []
+        var native = !ttml.isEmpty ? ttml : TimedLyricParser.parse(
             yrc: yrc, lrc: lrc,
             translatedYRC: response.ytlrc?.lyric ?? "",
             translatedLRC: response.tlyric?.lyric ?? "",

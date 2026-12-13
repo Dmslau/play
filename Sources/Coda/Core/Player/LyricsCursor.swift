@@ -27,6 +27,7 @@ final class LyricsCursor: ObservableObject {
     private var timeOffset: TimeInterval = 0
     private var transition: Task<Void, Never>?
     private var lastSample = Date.distantPast
+    private var lastNextTransitionTime: TimeInterval?
 
     /// Larger differences are seeks or stalls and take effect at once.
     private static let slewLimit: TimeInterval = 0.12
@@ -45,13 +46,13 @@ final class LyricsCursor: ObservableObject {
         let changed = revision.map { $0 != lyricsRevision } ?? (self.lyrics != lyrics)
         let nextRate = playing && rate.isFinite ? max(rate, 0) : 0
         let stateChanged = nextRate != self.rate || advanceTime != self.advanceTime || timeOffset != self.timeOffset
-        let previous = LyricPlaybackTimeline.position(
-            at: clock.position(at: date, duration: self.duration) + self.timeOffset + self.advanceTime, in: lines)
+        let previousNextTransitionTime = lastNextTransitionTime
         if changed {
             self.lyrics = lyrics
             lyricsRevision = revision
             lines = lyrics?.synchronizedLines ?? []
             indicesByID = Dictionary(uniqueKeysWithValues: lines.enumerated().map { ($0.element.id, $0.offset) })
+            lastNextTransitionTime = nil
         }
         // The engine reports whole render blocks, so samples jitter around the
         // true position. Snapping to each one stutters the wipe and can bounce
@@ -74,7 +75,7 @@ final class LyricsCursor: ObservableObject {
         clock.reanchor(to: anchor, rate: nextRate, at: date)
         let current = publishPosition(at: date)
         if changed || stateChanged || transition == nil
-            || previous.nextTransitionTime != current.nextTransitionTime {
+            || previousNextTransitionTime != current.nextTransitionTime {
             restartTransitions()
         }
     }
@@ -83,6 +84,7 @@ final class LyricsCursor: ObservableObject {
     private func publishPosition(at date: Date = Date()) -> LyricPlaybackPosition {
         let position = LyricPlaybackTimeline.position(
             at: clock.position(at: date, duration: duration) + timeOffset + advanceTime, in: lines)
+        lastNextTransitionTime = position.nextTransitionTime
         let index = position.highlightedLyricID.flatMap { indicesByID[$0] }
         let active = Set(position.activeLyricIDs.compactMap { indicesByID[$0] })
         if activeIndex != index { activeIndex = index }

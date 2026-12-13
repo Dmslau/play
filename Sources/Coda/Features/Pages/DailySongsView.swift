@@ -21,40 +21,37 @@ struct DailySongsView: View {
 
     var body: some View {
         let displayed = isLoading || errorMessage != nil ? [] : sort.tracks(tracks, matching: filter)
-        ScenePreservingScrollView {
-            VStack(alignment: .leading, spacing: Theme.Spacing.section) {
-                if isLoading {
-                    MusicLibraryHeaderSkeleton(showsSaveButton: false)
-                } else {
-                    if usesPhoneHeader {
-                        phoneHeader(displayed: displayed)
-                    } else {
-                        libraryHeader(displayed: displayed)
+        SongCollectionSplitPage {
+            if isLoading {
+                MusicLibraryHeaderSkeleton(showsSaveButton: false)
+            } else {
+                dailyHeader(displayed: displayed)
+            }
+        } content: {
+            if isLoading {
+                MusicLibraryLoadingView()
+            } else if let errorMessage {
+                ErrorStateView(message: errorMessage) { Task { await load() } }
+                    .frame(minHeight: 300)
+            } else if tracks.isEmpty {
+                EmptyStateView(icon: "calendar.badge.clock", title: "暂无推荐歌曲",
+                               subtitle: LocalizedStringKey(account.provider.descriptor.dailySongsRefreshNote
+                                   .map { String(localized: "多听几首歌培养口味，\($0)") } ?? String(localized: "稍后刷新重试")))
+                    .frame(minHeight: 300)
+            } else if displayed.isEmpty {
+                EmptyStateView(icon: "magnifyingglass", title: "没有匹配的歌曲",
+                               subtitle: "试试其他歌名、歌手或专辑")
+                    .frame(minHeight: 180)
+            } else {
+                MusicTrackPanel(
+                    tracks: displayed,
+                    source: .daily,
+                    context: .daily,
+                    recommendationContext: account.provider.supports(.recommendationFeedback) ? .daily : nil,
+                    onRecommendationReduced: { rejected, replacement in
+                        replacements[rejected.id] = replacement
                     }
-
-                }
-                if isLoading {
-                    MusicLibraryLoadingView()
-                } else if let errorMessage {
-                    ErrorStateView(message: errorMessage) { Task { await load() } }
-                        .frame(minHeight: 300)
-                } else if tracks.isEmpty {
-                    EmptyStateView(icon: "calendar.badge.clock", title: "暂无推荐歌曲",
-                                   subtitle: account.provider == .netease ? "多听几首歌培养口味，每天 6:00 更新" : "稍后刷新重试")
-                        .frame(minHeight: 300)
-                }
-                if !displayed.isEmpty {
-                    MusicTrackPanel(
-                        tracks: displayed,
-                        source: .daily,
-                        context: .daily,
-                        recommendationContext: account.provider.supports(.recommendationFeedback) ? .daily : nil,
-                        onRecommendationReduced: { rejected, replacement in
-                            replacements[rejected.id] = replacement
-                        }
-                    )
-                }
-                PlayerClearanceSpacer()
+                )
             }
         }
         .loadingCrossfade(isLoading)
@@ -76,22 +73,14 @@ struct DailySongsView: View {
         .onChange(of: account.offlineScope) { _ in replacements = [:] }
     }
 
-    private func libraryHeader(displayed: [Track]) -> some View {
-        MusicLibraryHeader(title: pageTitle, icon: "calendar",
-                           tracks: tracks,
-                           subtitle: account.provider == .netease ? String(localized: "根据你的音乐口味 · 每天 6:00 更新") : account.provider.name,
-                           filter: $filter, sort: $sort) {
-            player.play(tracks: displayed, source: .daily, context: .daily)
-        }
-    }
-
-    private func phoneHeader(displayed: [Track]) -> some View {
+    private func dailyHeader(displayed: [Track]) -> some View {
         PlaylistHeader(
             artworkURL: tracks.first?.album.picUrl,
             title: pageTitle,
             subtitle: account.provider.name,
             avatarURL: nil,
-            metadataText: account.provider == .netease ? "\(tracks.count) 首歌曲 · 每天 6:00 更新" : "\(tracks.count) 首歌曲",
+            metadataText: [String(localized: "\(tracks.count) 首歌曲"), account.provider.descriptor.dailySongsRefreshNote]
+                .compactMap { $0 }.joined(separator: " · "),
             filter: $filter, searchFocused: $searchFocused,
             searchPlaceholder: String(localized: "在推荐中搜索")
         ) {
@@ -125,8 +114,8 @@ struct DailySongsView: View {
     private func load(force: Bool = true, afresh: Bool = false) async {
         let binding = MusicProviderContext.shared.authenticationKey
         await resource.load(lifetime: 86_400, key: SidebarResources.dailyPeriod(), force: force) {
-            guard account.isLoggedIn else { throw NeteaseAPIError.needLogin }
-            return try await NeteaseAPI.dailyRecommendSongs(afresh: afresh)
+            guard account.isLoggedIn else { throw ProviderRequestError.needLogin }
+            return try await MusicLibrary.dailyRecommendSongs(afresh: afresh)
         }
         if afresh, !Task.isCancelled, resource.error == nil,
            binding == MusicProviderContext.shared.authenticationKey { replacements = [:] }

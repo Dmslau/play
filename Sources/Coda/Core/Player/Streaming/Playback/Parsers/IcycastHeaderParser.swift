@@ -1,4 +1,3 @@
-#if os(iOS) || CODA_STREAMING_TESTS
 //
 //  IcycastHeaderParser.swift
 //  AudioStreaming
@@ -34,4 +33,3 @@ struct IcycastHeaderParser: Parser {
         )
     }
 }
-#endif

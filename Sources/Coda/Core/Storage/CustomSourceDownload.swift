@@ -11,25 +11,27 @@ enum CustomSourceDownload {
 
         var errorDescription: String? {
             switch self {
-            case .noSource: return String(localized: "请先在设置中导入并启用自定义音源")
+            case .noSource: return String(localized: "没有可用的音源")
             case .unsupportedFormat: return String(localized: "音源返回的音频格式不支持下载")
             }
         }
     }
 
     static func resource(track: Track, level: String, accountScope: String) async throws -> OfflineAudioResource {
-        let custom = CustomUnblockSource()
+        let custom = CustomAudioSource()
         guard await custom.isAvailable() else { throw Failure.noSource }
         guard track.id != 0, track.duration > 0 else { throw OfflineAudioError.unavailable }
         let quality = AudioQuality(rawValue: level) ?? .exhigh
-        let (winner, failures) = await UnblockResolver.race([custom], query: UnblockQuery(track: track), quality: quality)
+        let outcome = await AudioSourceResolver.attempt(custom, query: AudioSourceQuery(track: track), quality: quality,
+                                                    timeout: AudioSourceResolver.importedTimeout)
         try Task.checkCancellation()
-        guard let winner else {
-            if let reason = failures.first?.reason { throw UnblockMiss.noStream(reason) }
-            throw OfflineAudioError.unavailable
+        switch outcome {
+        case .failed(let reason):
+            throw AudioSourceMiss.noStream(reason)
+        case .found(let winner):
+            return try await resource(track: track, url: winner.url, reported: winner.quality, wanted: quality,
+                                      accountScope: accountScope)
         }
-        return try await resource(track: track, url: winner.url, reported: winner.quality, wanted: quality,
-                                  accountScope: accountScope)
     }
 
     /// The address one script gives for one platform and tier: what the user
@@ -37,28 +39,48 @@ enum CustomSourceDownload {
     static func resource(track: Track, pin: CustomSourcePin, accountScope: String) async throws -> OfflineAudioResource {
         guard track.id != 0, track.duration > 0 else { throw OfflineAudioError.unavailable }
         guard await CustomSourceStore.shared.sources.contains(where: { $0.id == pin.sourceID }) else {
-            throw UnblockMiss.noStream(String(localized: "音源「\(pin.sourceName)」已被删除"))
+            throw AudioSourceMiss.noStream(String(localized: "音源「\(pin.sourceName)」已被删除"))
+        }
+        let query = AudioSourceQuery(track: track)
+        let wanted = CustomSourcePin.quality(token: pin.token)
+        // The address the source list just showed, while it is fresh; one
+        // that no longer answers is asked for again.
+        if let known = await CustomSourceResults.shared.found(query, pin), known.reached {
+            do {
+                return try await resource(track: track, url: known.stream.url, reported: nil, wanted: wanted,
+                                          token: pin.token, accountScope: accountScope)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                await CustomSourceResults.shared.invalidate(query, pin)
+            }
         }
         let (runtime, _) = try await CustomSourceStore.shared.runtime(for: pin.sourceID)
-        guard let info = try await CustomUnblockSource.musicInfo(platform: pin.platform, query: UnblockQuery(track: track)) else {
-            throw UnblockMiss.noMatch
+        guard let info = try await CustomAudioSource.musicInfo(platform: pin.platform, query: query) else {
+            throw AudioSourceMiss.noMatch
         }
-        let address = try await runtime.musicURL(platform: pin.platform, quality: pin.token, musicInfo: info)
+        let url = try await CustomAudioSource.ask(pin, info: info, runtime: runtime, query: query).stream.url
         try Task.checkCancellation()
-        guard let url = LXScriptRuntime.url(address) else { throw OfflineAudioError.invalidResource }
-        return try await resource(track: track, url: url, reported: nil, wanted: CustomSourcePin.quality(token: pin.token),
-                                  accountScope: accountScope)
+        return try await resource(track: track, url: url, reported: nil, wanted: wanted,
+                                  token: pin.token, accountScope: accountScope)
     }
 
     private static func resource(track: Track, url: URL, reported: AudioQuality?, wanted: AudioQuality,
-                                 accountScope: String) async throws -> OfflineAudioResource {
+                                 token: String? = nil, accountScope: String) async throws -> OfflineAudioResource {
         guard ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host != nil else {
             throw OfflineAudioError.invalidResource
         }
-        let probe = try await CustomUnblockSource.downloadProbe(url)
+        // An encrypted file keeps its key with the address; the transfer
+        // decrypts it as it lands (`BackgroundDownloadTransport`).
+        let keyed = try await ContentDecryption.findKey(url)
+        let url = keyed?.url ?? url
+        let probe = try await CustomAudioSource.downloadProbe(url, decryptor: keyed?.decryptor)
         guard let format = format(header: probe.header) else { throw Failure.unsupportedFormat }
-        let served = reported ?? servedQuality(header: probe.header, format: format, byteCount: probe.byteCount,
-                                               duration: track.duration) ?? wanted
+        let qishui = await CustomAudioSource.qishuiHeader(url)
+        let measured = qishui.flatMap(ContentDecryption.qishuiHeaderTier)
+            ?? servedQuality(header: probe.header, format: format, byteCount: probe.byteCount, duration: track.duration)
+        let served = reported ?? CustomAudioSource.labelled(measured, token: token, header: probe.header,
+                                                                 channels: qishui.flatMap(ContentDecryption.qishuiChannelCount)) ?? wanted
         // Custom sources report no checksum; the file is accepted on size,
         // a full decode and a duration that matches the song.
         let identity = OfflineAudioIdentity(accountScope: accountScope, trackID: track.id, source: source,
@@ -71,16 +93,22 @@ enum CustomSourceDownload {
     /// The tier a file holds, read from its header or estimated from its size.
     static func servedQuality(header: Data, format: OfflineAudioFormat, byteCount: Int64, duration: TimeInterval) -> AudioQuality? {
         AudioQualityCheck.flacTier(header: header)
-            ?? (format == .flac ? .lossless : AudioQualityCheck.lossyTier(
+            ?? ([.flac, .wav].contains(format) ? .lossless : AudioQualityCheck.lossyTier(
                 bitrate: AudioQualityOption.estimatedBitrate(byteCount: Double(byteCount), durationSeconds: duration)))
     }
 
+    /// The stored format, by the file's own bytes, as LX Music saves any
+    /// audio a script serves; the full decode after the transfer decides
+    /// whether this device can play it.
     static func format(header: Data) -> OfflineAudioFormat? {
-        let bytes = Array(header.prefix(12))
-        if bytes.starts(with: Array("fLaC".utf8)) { return .flac }
-        if bytes.count >= 8, bytes[4..<8].elementsEqual("ftyp".utf8) { return .m4a }
-        if bytes.starts(with: Array("ID3".utf8)) { return .mp3 }
-        if bytes.count >= 2, bytes[0] == 0xff, bytes[1] & 0xe0 == 0xe0, bytes[1] & 0x06 != 0 { return .mp3 }
-        return nil
+        switch AudioContainer.sniff(header) {
+        case .flac: return .flac
+        case .m4a: return .m4a
+        case .mp3: return .mp3
+        case .aac: return .aac
+        case .ogg: return .ogg
+        case .wav: return .wav
+        case nil: return nil
+        }
     }
 }

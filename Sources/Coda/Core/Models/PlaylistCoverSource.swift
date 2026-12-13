@@ -12,20 +12,3 @@ enum PlaylistCoverSource {
             }
     }
 }
-
-extension NeteaseAPI {
-    /// List endpoints often omit tracks. Fetch one entry only when artwork is absent.
-    static func playlistCover(id: Int, using client: NeteaseClient = .shared) async throws -> String? {
-        if id < 0 {
-            let detail = try await playlistDetail(id: id).playlist
-            return PlaylistCoverSource.firstValid([detail.coverURL, detail.tracks.first?.album.picUrl])
-        }
-        let data = try await client.eapi("/v6/playlist/detail", ["id": id, "n": 1, "s": 0])
-        let detail = try client.decoded(PlaylistDetailResponse.self, from: data).playlist
-        if let cover = detail.coverURL { return cover }
-        guard let firstID = detail.trackIds.first?.id else { return nil }
-        let songData = try await client.eapi("/v3/song/detail", ["c": "[{\"id\":\(firstID)}]"])
-        let songs = try client.decoded(SongDetailResponse.self, from: songData).songs
-        return PlaylistCoverSource.firstValid([songs.first { $0.id == firstID }?.album.picUrl])
-    }
-}

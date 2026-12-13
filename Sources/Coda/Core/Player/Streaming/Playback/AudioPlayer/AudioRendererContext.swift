@@ -1,4 +1,3 @@
-#if os(iOS) || CODA_STREAMING_TESTS
 //
 //  Created by Dimitrios Chatzieleftheriou on 10/06/2020.
 //  Copyright © 2020 Decimal. All rights reserved.
@@ -84,4 +83,3 @@ private func allocateBufferList(dataByteSize: Int) -> UnsafeMutablePointer<Audio
 
     return _bufferList.unsafeMutablePointer
 }
-#endif

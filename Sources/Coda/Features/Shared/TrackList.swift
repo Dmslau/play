@@ -84,6 +84,8 @@ extension EnvironmentValues {
 struct TrackRow: View {
     /// Shared with the home chart header to keep its disclosure on the rank centerline.
     static let chartRankColumnWidth: CGFloat = 52
+    /// Fixed so download and favorite icons never move between rows.
+    static let durationColumnWidth: CGFloat = 36
 
     let track: Track
     let index: Int
@@ -108,7 +110,6 @@ struct TrackRow: View {
 
     private let player = PlayerService.shared
     @ObservedObject private var playback = TrackRowPlaybackState.shared
-    @EnvironmentObject private var account: AccountStore
     @Environment(\.openDestination) private var openDestination
     @Environment(\.colorScheme) private var colorScheme
     @ScaledMetric(relativeTo: .body) private var compactArtworkSize: CGFloat = Theme.Layout.trackArtworkSize
@@ -123,7 +124,6 @@ struct TrackRow: View {
     // transient state and asynchronous completions to the song they belong to.
     @State private var hoveredTrackID: Int?
     #if os(iOS)
-    @State private var addToPlaylistTrack: Track?
     /// The song whose row is showing the tap highlight (cell-reuse safe).
     @State private var tapHighlightTrackID: Int?
     @State private var tapHighlightTask: Task<Void, Never>?
@@ -286,15 +286,9 @@ struct TrackRow: View {
         }
         #endif
         .contextMenu { contextMenuItems }
-        #if os(iOS)
-        .sheet(item: $addToPlaylistTrack) { selectedTrack in
-            AddToPlaylistSheet(track: selectedTrack)
-        }
-        #endif
         .onChange(of: track.id) { _ in
             hoveredTrackID = nil
             #if os(iOS)
-            addToPlaylistTrack = nil
             tapHighlightTask?.cancel()
             tapHighlightTask = nil
             tapHighlightTrackID = nil
@@ -354,9 +348,6 @@ struct TrackRow: View {
         if isCompact {
             CachedAsyncImage(url: track.album.picUrl?.resizedImageURL(160), animated: false)
                 .frame(width: artworkSize, height: artworkSize)
-                #if os(iOS)
-                .compositingGroup()
-                #endif
                 .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous))
         } else {
             CachedAsyncImage(url: track.album.picUrl?.resizedImageURL(96), animated: false)
@@ -373,30 +364,43 @@ struct TrackRow: View {
             .foregroundStyle(.secondary)
             .lineLimit(1)
         #else
-        let artists = track.artists.filter { $0.id != 0 && !$0.name.isEmpty }
-        if artists.isEmpty {
-            Text(track.artistNames)
-                .font(Theme.Typography.secondary)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-        } else {
-            HStack(spacing: 0) {
-                ForEach(Array(artists.enumerated()), id: \.offset) { index, artist in
-                    if index > 0 {
-                        Text(" / ")
-                    }
-                    Button {
-                        openDestination(.artist(artist.id))
-                    } label: {
-                        Text(artist.name)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("打开歌手：\(artist.name)")
-                }
+        if track.artists.count == 1, let artist = track.artists.first, artist.id != 0, !artist.name.isEmpty {
+            Button {
+                openDestination(.artist(artist.id))
+            } label: {
+                Text(artist.name)
             }
+            .buttonStyle(.plain)
             .font(Theme.Typography.secondary)
             .foregroundStyle(.secondary)
             .lineLimit(1)
+            .accessibilityLabel("打开歌手：\(artist.name)")
+        } else {
+            let artists = track.artists.filter { $0.id != 0 && !$0.name.isEmpty }
+            if artists.isEmpty {
+                Text(track.artistNames)
+                    .font(Theme.Typography.secondary)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            } else {
+                HStack(spacing: 0) {
+                    ForEach(Array(artists.enumerated()), id: \.offset) { index, artist in
+                        if index > 0 {
+                            Text(" / ")
+                        }
+                        Button {
+                            openDestination(.artist(artist.id))
+                        } label: {
+                            Text(artist.name)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("打开歌手：\(artist.name)")
+                    }
+                }
+                .font(Theme.Typography.secondary)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            }
         }
         #endif
     }
@@ -449,22 +453,15 @@ struct TrackRow: View {
         HStack(spacing: 8) {
             #if os(macOS)
             // A saved track already keeps the button visible through its own state.
-            TrackDownloadButton(track: track, isVisible: isHovering)
+            TrackDownloadButton(track: track, state: downloadState, isVisible: isHovering)
                 // Keep download confirmation and in-flight button state bound
                 // to their original song without replacing the whole row.
                 .id(track.id)
             #else
-            TrackDownloadButton(track: track, isVisible: false)
+            TrackDownloadButton(track: track, state: downloadState, isVisible: false)
             #endif
-            if showsLikeButton && account.provider(for: track).supportsFavoriteChanges {
-                let liked = account.isLiked(track.id)
-                PlayerHeartIcon(liked: liked, size: 18)
-                    .frame(width: 24, height: 24)
-                    .opacity(liked ? 1 : 0)
-                    .allowsHitTesting(false)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("已喜欢")
-                    .accessibilityHidden(!liked)
+            if showsLikeButton {
+                TrackRowFavoriteIcon(track: track)
             }
 
             if let chartRank {
@@ -484,8 +481,10 @@ struct TrackRow: View {
                 }
                 .frame(width: Self.chartRankColumnWidth, alignment: .center)
             } else if showsDuration {
-                // Keep duration text and its playback replacement on the same centerline.
-                ZStack(alignment: .center) {
+                // End the duration and its playback replacement on the row's
+                // trailing inset, mirroring the artwork on the leading inset,
+                // so both columns of a two-column list look the same width.
+                ZStack(alignment: .trailing) {
                     Text(Formatters.duration(track.duration))
                         .font(Theme.Typography.caption.monospacedDigit())
                         .foregroundStyle(!isCompact && style == .likedMusic ? .secondary : .tertiary)
@@ -497,7 +496,7 @@ struct TrackRow: View {
                             .accessibilityLabel(playback.snapshot.isPlaying ? "正在播放" : "已暂停")
                     }
                 }
-                .frame(width: 36, alignment: .center)
+                .frame(width: Self.durationColumnWidth, alignment: .trailing)
             }
         }
     }
@@ -544,35 +543,20 @@ struct TrackRow: View {
 
     @ViewBuilder
     private var contextMenuItems: some View {
+        let account = AccountStore.shared
         Button("播放") { onPlay() }
         TrackDownloadActions(track: track)
         Button("下一首播放") {
             player.addToPlayNext(track)
         }
-        if versions.count > 1 {
-            Menu("播放平台") {
-                ForEach(versions, id: \.provider) { version in
-                    Button(version.provider.name) { player.play(tracks: [version.item], source: .none) }
-                }
-            }
-        }
         Divider()
-        if account.provider(for: track) == .qq {
+        if account.provider(for: track).descriptor.offersSongRelatedPage {
             Button("歌曲相关内容") { openDestination(.qqBrowse(.songRelated(track.id))) }
         }
-        let liked = account.isLiked(track.id)
-        if account.provider(for: track).supportsFavoriteChanges {
-        Button(liked ? String(localized: "从「我喜欢」中移除") : String(localized: "添加到「我喜欢」")) {
-            Task { await account.toggleLike(trackID: track.id) }
-        }
-        }
-        if account.provider(for: track).supports(.playlistTrackAddition) {
-        Button("收藏到歌单…") {
-            #if os(macOS)
+        let trackProvider = account.provider(for: track)
+        if trackProvider.supportsFavoriteChanges || trackProvider.supports(.playlistTrackAddition) {
+        Button("收藏…") {
             AddToPlaylistPresenter.shared.track = track
-            #else
-            addToPlaylistTrack = track
-            #endif
         }
         }
         if let onDeleteFromCloud {
@@ -582,7 +566,7 @@ struct TrackRow: View {
             Button("从歌单中删除", role: .destructive) {
                 Task {
                     do {
-                        try await NeteaseAPI.playlistTracks(op: "del", playlistID: pid, trackIDs: [track.id])
+                        try await MusicLibrary.playlistTracks(op: "del", playlistID: pid, trackIDs: [track.id])
                         onRemoved?()
                         ToastCenter.shared.show(String(localized: "已从歌单中删除"))
                     } catch {
@@ -600,7 +584,7 @@ struct TrackRow: View {
                 Task {
                     defer { reducingRecommendationIDs.remove(trackID) }
                     do {
-                        let replacement = try await NeteaseAPI.dislikeRecommendedSong(id: track.id)
+                        let replacement = try await MusicLibrary.dislikeRecommendedSong(id: track.id)
                         onRecommendationReduced(replacement)
                         ToastCenter.shared.show(String(localized: "已减少推荐"))
                     } catch {
@@ -631,6 +615,26 @@ struct TrackRow: View {
             ShareLink(item: url) {
                 Text("分享")
             }
+        }
+    }
+}
+
+/// Observes `AccountStore` only for rows that actually display the favorite icon,
+/// so shelves with `showsLikeButton == false` never rebuild on library refreshes.
+private struct TrackRowFavoriteIcon: View {
+    let track: Track
+    @EnvironmentObject private var account: AccountStore
+
+    var body: some View {
+        if account.provider(for: track).supportsFavoriteChanges {
+            let liked = account.isLiked(track.id)
+            PlayerFavoriteIcon(liked: liked, size: 16, tint: Theme.accent)
+                .frame(width: 24, height: 24)
+                .opacity(liked ? 1 : 0)
+                .allowsHitTesting(false)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("已收藏")
+                .accessibilityHidden(!liked)
         }
     }
 }
@@ -696,11 +700,16 @@ final class SpectrumBarsView: PlatformView {
     private var bars: [CALayer] = []
     private var timer: Timer?
     private var startedAt = CACurrentMediaTime()
+    #if os(macOS)
+    private var visibilityObserver: AnyCancellable?
+    #else
+    private var backgroundObservers: [NSObjectProtocol] = []
+    #endif
 
     var animating = false {
         didSet {
             guard animating != oldValue else { return }
-            animating ? start() : stop()
+            syncTimerState()
         }
     }
 
@@ -708,6 +717,19 @@ final class SpectrumBarsView: PlatformView {
         super.init(frame: CGRect(x: 0, y: 0, width: Self.width, height: Self.maxHeight))
         #if os(macOS)
         wantsLayer = true
+        visibilityObserver = MainWindowVisibility.shared.$isVisible
+            .removeDuplicates()
+            .sink { [weak self] _ in self?.syncTimerState() }
+        #else
+        let center = NotificationCenter.default
+        backgroundObservers = [
+            center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.syncTimerState() }
+            },
+            center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.syncTimerState() }
+            },
+        ]
         #endif
         buildBars(color: color)
     }
@@ -715,7 +737,38 @@ final class SpectrumBarsView: PlatformView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    deinit { timer?.invalidate() }
+    deinit {
+        timer?.invalidate()
+        #if os(iOS)
+        let center = NotificationCenter.default
+        for observer in backgroundObservers { center.removeObserver(observer) }
+        #endif
+    }
+
+    #if os(macOS)
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        syncTimerState()
+    }
+    #else
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        syncTimerState()
+    }
+    #endif
+
+    private func syncTimerState() {
+        #if os(macOS)
+        let visible = window != nil && MainWindowVisibility.shared.isVisible
+        #else
+        let visible = window != nil && UIApplication.shared.applicationState != .background
+        #endif
+        if animating && visible {
+            start()
+        } else {
+            stop()
+        }
+    }
 
     /// `NSView.layer` is optional; `UIView.layer` is not.
     private var hostLayer: CALayer? { layer }
@@ -879,28 +932,38 @@ struct TrackListView: View {
     @ViewBuilder
     var body: some View {
         if let horizontalLayout {
-            LazyHGrid(rows: Array(repeating: GridItem(.fixed(horizontalLayout.rowHeight), spacing: rowSpacing),
-                                 count: max(1, horizontalLayout.rows)), alignment: .top, spacing: Theme.Spacing.group) {
-                ForEach(tracks.indices.prefix(displayLimit ?? tracks.count), id: \.self) { index in
-                    row(at: index)
-                        .frame(width: horizontalLayout.columnWidth)
+            let rows = max(1, horizontalLayout.rows)
+            let count = min(tracks.count, displayLimit ?? tracks.count)
+            let columns = (count + rows - 1) / rows
+            LazyHStack(alignment: .top, spacing: Theme.Spacing.group) {
+                ForEach(0..<columns, id: \.self) { column in
+                    let start = column * rows
+                    let end = min(start + rows, count)
+                    VStack(alignment: .leading, spacing: rowSpacing) {
+                        ForEach(start..<end, id: \.self) { index in
+                            row(at: index)
+                        }
+                    }
+                    .frame(width: horizontalLayout.columnWidth, alignment: .topLeading)
                 }
             }
         } else {
             switch layout {
             case .stack:
                 if columns > 1 {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: showsColumnSeparator ? MusicLibraryTrackLayout.dividedColumnSpacing : Theme.Spacing.component), count: columns),
+                    // One column geometry for every multi-column song list and
+                    // its loading skeleton, whatever the track count.
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: MusicLibraryTrackLayout.dividedColumnSpacing), count: columns),
                               alignment: .leading, spacing: rowSpacing) {
                         rows(in: tracks.indices)
                     }
                     .overlay {
                         if showsColumnSeparator {
                             // Keep the divider inside the scrolling song grid, away from the header.
+                            // Rows are symmetric, so the gap's center is also the visual center.
                             Rectangle()
                                 .fill(Color.primary.opacity(0.05))
                                 .frame(width: 0.5)
-                                .offset(x: MusicLibraryTrackLayout.columnSeparatorOpticalOffset)
                                 .allowsHitTesting(false)
                                 .accessibilityHidden(true)
                         }
@@ -1000,7 +1063,6 @@ struct TrackListView: View {
 
 // MARK: - Add to playlist
 
-#if os(macOS)
 /// One window-level sheet for every song row. A `.sheet` on each row gives
 /// dozens of on-screen rows their own presentation host.
 @MainActor
@@ -1018,7 +1080,6 @@ struct AddToPlaylistPresentation: ViewModifier {
         }
     }
 }
-#endif
 
 struct AddToPlaylistSheet: View {
     let track: Track

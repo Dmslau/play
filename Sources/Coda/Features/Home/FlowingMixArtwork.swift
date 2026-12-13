@@ -2,6 +2,30 @@ import Combine
 import QuartzCore
 import SwiftUI
 
+/// Whether a tab's page is on screen. Passed down as one constant reference that
+/// the artwork observes itself: as a plain environment value, every page switch
+/// changed the environment of two whole tabs and re-checked all their nodes.
+@MainActor
+final class TabVisibility {
+    let isVisible = CurrentValueSubject<Bool, Never>(true)
+
+    func set(_ visible: Bool) {
+        if isVisible.value != visible { isVisible.send(visible) }
+    }
+}
+
+private struct TabVisibilityKey: EnvironmentKey {
+    static let defaultValue: TabVisibility? = nil
+}
+
+extension EnvironmentValues {
+    /// Nil outside the tab pages, where content counts as visible.
+    var tabVisibility: TabVisibility? {
+        get { self[TabVisibilityKey.self] }
+        set { self[TabVisibilityKey.self] = newValue }
+    }
+}
+
 /// Soft flowing color, in the platform's tones.
 ///
 /// The color clouds are blurred once into tiny bitmaps that every card of the
@@ -13,15 +37,25 @@ struct FlowingMixArtwork: View {
     let variant: Int
     /// Smaller cards keep the featured card's proportions.
     var size = CGSize(width: FeaturedCard.width, height: FeaturedCard.height)
+    /// Rounds the artwork itself, so no SwiftUI clip has to enclose the clouds'
+    /// UIKit view: that clip is a masked offscreen pass on every frame.
+    var cornerRadius: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.tabVisibility) private var tabVisibility
+
+    /// Qishui's clouds rest where the design places them.
+    private var flows: Bool { provider != .qishui }
 
     var body: some View {
         let palette = provider.palette
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         ZStack {
             LinearGradient(colors: [palette[1], palette[3]], startPoint: .top, endPoint: .bottom)
-            MixClouds(provider: provider, variant: variant % 2, reduceMotion: reduceMotion)
+                .clipShape(shape)
+            MixClouds(provider: provider, variant: variant % 2, reduceMotion: reduceMotion || !flows, cornerRadius: cornerRadius, tabVisibility: tabVisibility)
             LinearGradient(stops: [.init(color: palette[0].opacity(0), location: 0.5), .init(color: palette[2].opacity(0.55), location: 1)],
                            startPoint: .top, endPoint: .bottom)
+                .clipShape(shape)
         }
         .frame(width: size.width, height: size.height)
         .allowsHitTesting(false)
@@ -32,6 +66,8 @@ private struct MixClouds: PlatformViewRepresentable {
     let provider: MusicProvider
     let variant: Int
     let reduceMotion: Bool
+    let cornerRadius: CGFloat
+    let tabVisibility: TabVisibility?
 
     #if os(macOS)
     func makeNSView(context: Context) -> MixCloudsView { MixCloudsView() }
@@ -42,7 +78,7 @@ private struct MixClouds: PlatformViewRepresentable {
     #endif
 
     private func update(_ view: MixCloudsView) {
-        view.update(provider: provider, variant: variant, reduceMotion: reduceMotion)
+        view.update(provider: provider, variant: variant, reduceMotion: reduceMotion, cornerRadius: cornerRadius, tabVisibility: tabVisibility)
     }
 }
 
@@ -111,7 +147,33 @@ private final class MixCloudsView: PlatformView {
     private var provider: MusicProvider?
     private var variant = 0
     private var reduceMotion = false
-    private var flowing = false
+    private var cornerRadius: CGFloat = 0
+    private var tabVisibility: TabVisibility?
+    private var tabObserver: AnyCancellable?
+    private var isTabVisible: Bool { tabVisibility?.isVisible.value ?? true }
+    /// The drift animations are attached.
+    private var flowing = false {
+        didSet { RenderActivity.change("首页流动封面", from: oldValue, to: flowing) }
+    }
+    /// They have reached the render server, so the presentation shows them.
+    private var flowCommitted = false
+    /// The clouds stand where they were stopped, without animations.
+    private var held = false
+    private var heldSince: CFTimeInterval = 0
+    /// Time spent held. The drift clock leaves it out, so the clouds carry on
+    /// from where they stopped instead of jumping ahead.
+    private var heldTotal: CFTimeInterval = 0
+    /// A scroll view around the artwork is moving.
+    private var scrolling = false
+    #if os(macOS)
+    /// The card has scrolled completely outside its enclosing clip views.
+    private var offscreen = false
+    private var macScrollObservers: [NSObjectProtocol] = []
+    private var macScrollSettle: DispatchWorkItem?
+    #else
+    private var scrollObservations: [NSKeyValueObservation] = []
+    private var scrollSettle: DispatchWorkItem?
+    #endif
     private var observers: Set<AnyCancellable> = []
 
     override init(frame: CGRect) {
@@ -133,9 +195,9 @@ private final class MixCloudsView: PlatformView {
         // `NSView.layer` is optional; `UIView.layer` is not.
         let host: CALayer? = layer
         host?.addSublayer(canvas)
-        // Nothing moves while the cards cannot be seen. A paused clock keeps
-        // every cloud in place, so resuming never jumps. The published values
-        // arrive before they are stored, hence the main queue.
+        // Nothing moves while the cards cannot be seen. Held clouds keep their
+        // place, so resuming never jumps. The published values arrive before
+        // they are stored, hence the main queue.
         MainWindowVisibility.shared.$isVisible.removeDuplicates().map { _ in }
             .merge(with: PlayerService.shared.$showNowPlaying.removeDuplicates().map { _ in },
                    NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange).map { _ in })
@@ -147,10 +209,35 @@ private final class MixCloudsView: PlatformView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    func update(provider: MusicProvider, variant: Int, reduceMotion: Bool) {
+    deinit {
+        if flowing { RenderActivity.change("首页流动封面", from: true, to: false) }
+        #if os(macOS)
+        macScrollSettle?.cancel()
+        let center = NotificationCenter.default
+        for observer in macScrollObservers { center.removeObserver(observer) }
+        #endif
+    }
+
+    func update(provider: MusicProvider, variant: Int, reduceMotion: Bool, cornerRadius: CGFloat, tabVisibility: TabVisibility?) {
+        if cornerRadius != self.cornerRadius {
+            self.cornerRadius = cornerRadius
+            let host: CALayer? = layer
+            host?.cornerRadius = cornerRadius
+            host?.cornerCurve = .continuous
+            host?.masksToBounds = cornerRadius > 0
+            updateRasterization()
+        }
         let artworkChanged = provider != self.provider || variant != self.variant
-        guard artworkChanged || reduceMotion != self.reduceMotion else { return }
+        let visibilityChanged = tabVisibility !== self.tabVisibility
+        guard artworkChanged || reduceMotion != self.reduceMotion || visibilityChanged else { return }
         self.reduceMotion = reduceMotion
+        if visibilityChanged {
+            self.tabVisibility = tabVisibility
+            // The subject stores its value before sending it.
+            tabObserver = tabVisibility?.isVisible.dropFirst().sink { [weak self] _ in
+                MainActor.assumeIsolated { self?.updateFlow() }
+            }
+        }
         if artworkChanged {
             self.provider = provider
             self.variant = variant
@@ -159,8 +246,8 @@ private final class MixCloudsView: PlatformView {
             CATransaction.setDisableActions(true)
             for (layer, image) in zip(clouds, images) { layer.contents = image }
             CATransaction.commit()
-            placeClouds()
             stopFlow()
+            placeClouds()
         }
         updateFlow()
     }
@@ -168,7 +255,15 @@ private final class MixCloudsView: PlatformView {
     #if os(macOS)
     override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
-    override func layout() { super.layout(); placeClouds() }
+    override func layout() {
+        super.layout()
+        placeClouds()
+        let hidden = !bounds.isEmpty && visibleRect.isEmpty
+        if hidden != offscreen {
+            offscreen = hidden
+            updateFlow()
+        }
+    }
     override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); windowChanged() }
     #else
     override func layoutSubviews() { super.layoutSubviews(); placeClouds() }
@@ -177,6 +272,7 @@ private final class MixCloudsView: PlatformView {
 
     /// Leaving the window may drop the animations, so they start anew.
     private func windowChanged() {
+        observeScrolling()
         stopFlow()
         updateFlow()
     }
@@ -192,47 +288,211 @@ private final class MixCloudsView: PlatformView {
         canvas.bounds = design
         canvas.position = CGPoint(x: bounds.midX, y: bounds.midY)
         canvas.transform = CATransform3DMakeScale(scale, scale, 1)
-        for (cloud, layer) in zip(MixCloud.all, clouds) {
-            layer.position = CGPoint(x: design.midX + cloud.offset.x * flip, y: design.midY + cloud.offset.y)
-            layer.transform = CATransform3DMakeRotation(cloud.degrees * flip * .pi / 180, 0, 0, 1)
+        // Held clouds keep the place they were stopped at.
+        if !held {
+            for (cloud, layer) in zip(MixCloud.all, clouds) {
+                layer.position = CGPoint(x: design.midX + cloud.offset.x * flip, y: design.midY + cloud.offset.y)
+                layer.transform = CATransform3DMakeRotation(cloud.degrees * flip * .pi / 180, 0, 0, 1)
+            }
         }
         CATransaction.commit()
     }
 
+    // MARK: - Scrolling
+
+    /// While the page or the shelf scrolls, the clouds hold still and the
+    /// rounded artwork is drawn once and cached. Moving clouds inside rounded
+    /// corners need an offscreen pass on every frame of the scroll, which is
+    /// what makes the featured row stutter on older iPads.
+    private func observeScrolling() {
+        #if os(iOS)
+        scrollObservations = []
+        scrollSettle?.cancel()
+        scrolling = false
+        guard window != nil else { return }
+        var ancestor = superview
+        while let view = ancestor {
+            if let scroll = view as? UIScrollView {
+                scrollObservations.append(scroll.observe(\.contentOffset) { [weak self] _, _ in
+                    MainActor.assumeIsolated { self?.scrollMoved() }
+                })
+            }
+            ancestor = view.superview
+        }
+        #else
+        let center = NotificationCenter.default
+        for observer in macScrollObservers { center.removeObserver(observer) }
+        macScrollObservers = []
+        macScrollSettle?.cancel()
+        macScrollSettle = nil
+        scrolling = false
+        offscreen = window != nil && !bounds.isEmpty && visibleRect.isEmpty
+        guard window != nil else { return }
+        var ancestor = superview
+        while let view = ancestor {
+            if let scroll = view as? NSScrollView {
+                macScrollObservers.append(center.addObserver(
+                    forName: NSScrollView.willStartLiveScrollNotification, object: scroll, queue: .main
+                ) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        guard let self else { return }
+                        self.macScrollSettle?.cancel()
+                        guard !self.scrolling else { return }
+                        self.scrolling = true
+                        self.updateFlow()
+                    }
+                })
+                macScrollObservers.append(center.addObserver(
+                    forName: NSScrollView.didEndLiveScrollNotification, object: scroll, queue: .main
+                ) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        guard let self else { return }
+                        self.macScrollSettle?.cancel()
+                        self.scrolling = false
+                        self.offscreen = !self.bounds.isEmpty && self.visibleRect.isEmpty
+                        self.updateFlow()
+                    }
+                })
+                // Discrete wheel scrolls and programmatic scrolls also change clip bounds.
+                let clip = scroll.contentView
+                clip.postsBoundsChangedNotifications = true
+                macScrollObservers.append(center.addObserver(
+                    forName: NSView.boundsDidChangeNotification, object: clip, queue: .main
+                ) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.macScrollMoved() }
+                })
+            }
+            ancestor = view.superview
+        }
+        #endif
+    }
+
+    #if os(macOS)
+    private func macScrollMoved() {
+        macScrollSettle?.cancel()
+        let settle = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.scrolling = false
+            self.offscreen = !self.bounds.isEmpty && self.visibleRect.isEmpty
+            self.updateFlow()
+        }
+        macScrollSettle = settle
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: settle)
+        guard !scrolling else { return }
+        scrolling = true
+        updateFlow()
+    }
+    #endif
+
+    #if os(iOS)
+    private func scrollMoved() {
+        scrollSettle?.cancel()
+        let settle = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.scrolling = false
+            self.updateFlow()
+        }
+        scrollSettle = settle
+        // Deceleration moves the offset on every frame, so this waits it out.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: settle)
+        guard !scrolling else { return }
+        scrolling = true
+        updateFlow()
+    }
+    #endif
+
     // MARK: - Flow
 
     private func updateFlow() {
-        guard provider != nil, window != nil, !reduceMotion, !ProcessInfo.processInfo.isLowPowerModeEnabled else {
+        #if os(macOS)
+        let ancestorHidden = isHiddenOrHasHiddenAncestor
+        #else
+        let ancestorHidden = false
+        #endif
+        guard provider != nil, window != nil, !ancestorHidden, !reduceMotion, !ProcessInfo.processInfo.isLowPowerModeEnabled else {
             stopFlow()
             return
         }
-        let paused = !MainWindowVisibility.shared.isVisible || PlayerService.shared.showNowPlaying
-        if !flowing {
-            guard !paused else { return }
-            startFlow()
-        }
-        setPaused(paused)
+        #if os(macOS)
+        let still = scrolling || offscreen || !isTabVisible || !MainWindowVisibility.shared.isVisible || PlayerService.shared.showNowPlaying
+        #else
+        let still = scrolling || !isTabVisible || !MainWindowVisibility.shared.isVisible || PlayerService.shared.showNowPlaying
+        #endif
+        // A card that appears mid-scroll starts anyway: holding needs its
+        // animations' presentation, or the clouds would jump when it resumes.
+        if !flowing && (!held || !still) { startFlow() }
+        if still { hold() }
+        updateRasterization()
     }
 
     private func stopFlow() {
-        guard flowing else { return }
-        flowing = false
+        guard flowing || held else { return }
         for layer in clouds { layer.removeAllAnimations() }
-        setPaused(false)
+        flowing = false
+        held = false
+        placeClouds()
+        updateRasterization()
     }
 
     private func startFlow() {
+        if held {
+            heldTotal += CACurrentMediaTime() - heldSince
+            held = false
+            placeClouds()
+        }
         flowing = true
+        flowCommitted = false
         // Phases follow the clock: a card scrolled away and back carries on.
         // Each card has its own, so neighbours do not move in step.
         let seed = Double((provider.flatMap { MusicProvider.allCases.firstIndex(of: $0) } ?? 0) * 2 + variant) * 3.7
-        let now = CACurrentMediaTime() + seed
+        let now = CACurrentMediaTime() - heldTotal + seed
         for (index, (cloud, layer)) in zip(MixCloud.all, clouds).enumerated() {
             let shift = Double(index) * 2.3
             add("position.x", amount: cloud.drift.width, seconds: cloud.seconds.x, phase: now + shift, to: layer)
             add("position.y", amount: cloud.drift.height, seconds: cloud.seconds.y, phase: now + shift * 1.7, to: layer)
             add("transform.rotation.z", amount: cloud.swing * .pi / 180, seconds: cloud.seconds.swing,
                 phase: now + shift * 0.6, to: layer)
+        }
+        // The presentation includes new animations only once they are committed.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+            guard let self, self.flowing, !self.flowCommitted else { return }
+            self.flowCommitted = true
+            self.updateFlow()
+        }
+    }
+
+    /// Stops the clouds where they are now; `startFlow` resumes from there.
+    private func hold() {
+        guard flowing, flowCommitted else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for layer in clouds {
+            if let shown = layer.presentation() {
+                layer.position = shown.position
+                layer.transform = shown.transform
+            }
+            layer.removeAllAnimations()
+        }
+        CATransaction.commit()
+        flowing = false
+        held = true
+        heldSince = CACurrentMediaTime()
+    }
+
+    /// Still, rounded clouds are drawn once and reused while the card moves.
+    private func updateRasterization() {
+        let rasterize = cornerRadius > 0 && !flowing
+        #if os(iOS)
+        let host: CALayer? = layer
+        let scale = max(1, traitCollection.displayScale)
+        #else
+        let host: CALayer? = layer
+        let scale = max(1, window?.backingScaleFactor ?? 2)
+        #endif
+        guard let host else { return }
+        if host.shouldRasterize != rasterize {
+            host.rasterizationScale = scale
+            host.shouldRasterize = rasterize
         }
     }
 
@@ -251,23 +511,5 @@ private final class MixCloudsView: PlatformView {
         // Colors this soft look continuous well below the display's rate.
         animation.preferredFrameRateRange = CAFrameRateRange(minimum: 15, maximum: 30, preferred: 24)
         layer.add(animation, forKey: keyPath)
-    }
-
-    private func setPaused(_ paused: Bool) {
-        guard paused != (canvas.speed == 0) else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        if paused {
-            let time = canvas.convertTime(CACurrentMediaTime(), from: nil)
-            canvas.speed = 0
-            canvas.timeOffset = time
-        } else {
-            let pausedTime = canvas.timeOffset
-            canvas.speed = 1
-            canvas.timeOffset = 0
-            canvas.beginTime = 0
-            canvas.beginTime = canvas.convertTime(CACurrentMediaTime(), from: nil) - pausedTime
-        }
-        CATransaction.commit()
     }
 }

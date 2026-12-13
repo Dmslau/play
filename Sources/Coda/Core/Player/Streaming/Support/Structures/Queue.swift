@@ -1,4 +1,3 @@
-#if os(iOS) || CODA_STREAMING_TESTS
 //
 //  Created by Dimitrios Chatzieleftheriou on 04/06/2020.
 //  Copyright © 2020 Decimal. All rights reserved.
@@ -100,4 +99,3 @@ final class Queue<Element: Equatable>: Sequence, CustomDebugStringConvertible {
         return "Queue with elements: \(_storage)"
     }
 }
-#endif

@@ -76,51 +76,63 @@ struct AlbumDetailView: View {
     private var otherAlbumLoading: HorizontalPageLoading {
         otherAlbumPages.loading { limit, offset in
             guard let id = otherAlbumArtistID else { return .init(items: [], hasMore: false) }
-            let result = try await NeteaseAPI.artistAlbums(id: id, limit: limit, offset: offset)
+            let result = try await MusicLibrary.artistAlbums(id: id, limit: limit, offset: offset)
             return .init(items: result.hotAlbums, hasMore: result.more ?? (result.hotAlbums.count == limit))
         }
     }
 
     private var onlineContent: some View {
-        ScenePreservingScrollView {
-            VStack(alignment: .leading, spacing: Theme.Spacing.section) {
-                if let album {
+        Group {
+            if let album {
+                SongCollectionSplitPage {
                     albumHeader(album)
-                        .aboveHorizontalScroller()
-                } else if isLoading {
-                    loadingHeader
-                    MusicLibraryLoadingView(rowsPerColumn: usesPlaylistStyle ? 6 : 7,
-                                            scrollsHorizontally: !usesPlaylistStyle,
-                                            showsHorizontalPanel: !usesPlaylistStyle)
-                } else if let errorMessage {
-                    ErrorStateView(message: errorMessage) { Task { await load() } }
-                        .frame(minHeight: 400)
-                }
-                if !tracks.isEmpty {
-                    MusicTrackPanel(tracks: displayedTracks,
-                                    scrollsHorizontally: !usesPlaylistStyle,
-                                    showsHorizontalPanel: !usesPlaylistStyle,
-                                    source: .album(albumID),
-                                              context: album.map { .album(id: albumID, name: $0.name) })
-                }
-                VStack(alignment: .leading, spacing: Theme.Spacing.section) {
+                } content: {
+                    if !tracks.isEmpty {
+                        if displayedTracks.isEmpty && !filter.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            EmptyStateView(icon: "magnifyingglass", title: "没有匹配的歌曲",
+                                           subtitle: "试试其他歌名、歌手或专辑")
+                                .frame(minHeight: 180)
+                        } else if !displayedTracks.isEmpty {
+                            MusicTrackPanel(tracks: displayedTracks,
+                                            scrollsHorizontally: false,
+                                            source: .album(albumID),
+                                            context: .album(id: albumID, name: album.name))
+                        }
+                    }
                     if !otherAlbums.isEmpty {
-                        SectionHeader(title: "该歌手的其他专辑")
-                            .padding(.horizontal, Theme.Layout.contentInset)
-                            .padding(.top, Theme.Spacing.control)
+                        VStack(alignment: .leading, spacing: Theme.Spacing.section) {
+                            SectionHeader(title: "该歌手的其他专辑")
+                                .padding(.horizontal, Theme.Layout.contentInset)
+                                .padding(.top, Theme.Spacing.control)
 
-                        ProfileDetailCoverShelf(itemCount: otherAlbums.count, resetKey: albumID, loading: otherAlbumLoading) { visibleCount in
-                            ForEach(otherAlbums.prefix(visibleCount)) { item in
-                                NavigationLink(value: Destination.album(item.id)) {
-                                    CoverCardBody(coverURL: item.picUrl?.resizedImageURL(384),
-                                                  title: item.name,
-                                                  subtitle: Formatters.date(fromMS: item.publishTime))
+                            ProfileDetailCoverShelf(itemCount: otherAlbums.count, resetKey: albumID, loading: otherAlbumLoading) { visibleCount in
+                                ForEach(otherAlbums.prefix(visibleCount)) { item in
+                                    NavigationLink(value: Destination.album(item.id)) {
+                                        CoverCardBody(coverURL: item.picUrl?.resizedImageURL(384),
+                                                      title: item.name,
+                                                      subtitle: Formatters.date(fromMS: item.publishTime))
+                                    }
+                                    .buttonStyle(.interactiveCard)
                                 }
-                                .buttonStyle(.interactiveCard)
                             }
                         }
                     }
-                    PlayerClearanceSpacer()
+                }
+            } else if isLoading {
+                SongCollectionSplitPage {
+                    loadingHeader
+                } content: {
+                    MusicLibraryLoadingView(rowsPerColumn: 6, scrollsHorizontally: false)
+                }
+            } else {
+                ScenePreservingScrollView {
+                    VStack(alignment: .leading, spacing: Theme.Spacing.section) {
+                        if let errorMessage {
+                            ErrorStateView(message: errorMessage) { Task { await load() } }
+                                .frame(minHeight: 400)
+                        }
+                        PlayerClearanceSpacer()
+                    }
                 }
             }
         }
@@ -163,23 +175,27 @@ struct AlbumDetailView: View {
             refreshGate.finish(ticket, success: success)
         }
         do {
-            let response = try await NeteaseAPI.album(id: albumID)
+            let response = try await MusicLibrary.album(id: albumID)
             guard refreshGate.accepts(ticket), binding == MusicProviderContext.shared.authenticationKey else { return }
             album = response.album
             tracks = response.songs
-            if provider != .qq { isLoading = false }
-            if provider == .qq { isSubscribed = isCollected }
-            if provider == .qishui, account.isLoggedIn(on: provider) {
-                await refreshCollection(force: force)
-                guard refreshGate.accepts(ticket), binding == MusicProviderContext.shared.authenticationKey else { return }
+            isLoading = false
+            if provider.supports(.collectionAlbums), account.isLoggedIn(on: provider) {
+                // The saved list answers at once; the album's own state, where
+                // the platform reports one, wins, and otherwise the list is refreshed.
                 isSubscribed = isCollected
-            } else if provider.supports(.collectionAlbums), account.isLoggedIn(on: provider), let dynamic = try? await NeteaseAPI.albumDynamic(id: albumID) {
-                guard refreshGate.accepts(ticket), binding == MusicProviderContext.shared.authenticationKey else { return }
-                isSubscribed = dynamic.isSub ?? false
+                if let dynamic = try? await MusicLibrary.albumDynamic(id: albumID) {
+                    guard refreshGate.accepts(ticket), binding == MusicProviderContext.shared.authenticationKey else { return }
+                    isSubscribed = dynamic.isSub ?? false
+                } else {
+                    await refreshCollection(force: force)
+                    guard refreshGate.accepts(ticket), binding == MusicProviderContext.shared.authenticationKey else { return }
+                    isSubscribed = isCollected
+                }
             }
             isLoading = false
             if let artistID = response.album.artist?.id,
-               let albums = try? await NeteaseAPI.artistAlbums(id: artistID, limit: 12) {
+               let albums = try? await MusicLibrary.artistAlbums(id: artistID, limit: 12) {
                 guard refreshGate.accepts(ticket), binding == MusicProviderContext.shared.authenticationKey else { return }
                 otherAlbumArtistID = artistID
                 otherAlbumPages.replace(albums.hotAlbums, hasMore: albums.more ?? (albums.hotAlbums.count == 12))
@@ -268,11 +284,11 @@ struct AlbumDetailView: View {
         Task {
             defer { isSubscribing = false }
             do {
-                try await NeteaseAPI.subscribeAlbum(id: albumID, subscribe: target)
+                try await MusicLibrary.subscribeAlbum(id: albumID, subscribe: target)
                 guard binding == MusicProviderContext.shared.authenticationKey else { return }
                 isSubscribed = target
                 ToastCenter.shared.show(isSubscribed ? String(localized: "已收藏专辑") : String(localized: "已取消收藏"))
-                if provider == .qishui || provider == .qq { await refreshCollection(force: true) }
+                await refreshCollection(force: true)
             } catch {
                 guard binding == MusicProviderContext.shared.authenticationKey else { return }
                 ToastCenter.shared.show(error.localizedDescription)

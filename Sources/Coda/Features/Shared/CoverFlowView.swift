@@ -19,7 +19,9 @@ struct CoverFlowGeometry: Equatable {
     let reach: Int
 
     init(size: CGSize) {
-        side = max(60, min(size.height * 0.66, size.width * 0.46))
+        // Cap the centered cover on large Mac/iPad canvases so neighbouring
+        // covers, reflection and captions keep balanced proportions.
+        side = min(400, max(60, min(size.height * 0.66, size.width * 0.46)))
         // The covers and their captions are balanced as one block.
         center = CGPoint(x: size.width / 2, y: max(side / 2 + 8, size.height * 0.46))
         let slots = (size.width / 2 / side - Self.firstGap) / Self.step
@@ -172,6 +174,17 @@ struct CoverFlowView: View {
         .onKeyPress(.return) {
             if let item = selected { onOpen(item) }
             return .handled
+        }
+        .onKeyPress(.space) {
+            if let item = selected {
+                if item.target.isCurrent(source: PlayerService.shared.source, trackID: PlayerService.shared.currentTrack?.id) {
+                    PlayerService.shared.togglePlayPause()
+                } else {
+                    onPlay(item)
+                }
+                return .handled
+            }
+            return .ignored
         }
         #endif
     }
@@ -404,19 +417,36 @@ private struct CoverFlowStage: View, Animatable {
 }
 
 /// A cover standing on a dark, polished floor. Only its transform changes while
-/// the row moves.
+/// the row moves. Loads its artwork once and reuses it for both face and reflection.
 private struct CoverFlowCover: View, Equatable {
     let item: CoverFlowItem
     let side: CGFloat
     let floor: CGFloat
 
+    @State private var resolvedURL: URL?
+    @State private var loadedImage: PlatformImage?
+    @State private var loadedURL: URL?
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.item == rhs.item && lhs.side == rhs.side && lhs.floor == rhs.floor
+    }
+
+    private var effectiveURL: URL? { item.coverURL ?? resolvedURL }
+
+    private var displayedImage: PlatformImage? {
+        guard let url = effectiveURL else { return nil }
+        if loadedURL == url, let loadedImage { return loadedImage }
+        return ImageCache.shared.cachedImage(for: url)
+    }
+
     var body: some View {
+        let image = displayedImage
         VStack(spacing: 1) {
-            face
+            face(image: image)
                 .overlay(alignment: .topLeading) { CoverPlatformMarks(providers: item.providers) }
             Color(white: floor)
                 .frame(width: side, height: side * CoverFlowGeometry.reflectionRatio)
-                .overlay(alignment: .top) { face.scaleEffect(x: 1, y: -1) }
+                .overlay(alignment: .top) { face(image: image).scaleEffect(x: 1, y: -1) }
                 .overlay {
                     LinearGradient(stops: CoverFlowReflection.stops.map {
                                        .init(color: Color(white: floor).opacity($0.opacity), location: $0.location)
@@ -428,34 +458,58 @@ private struct CoverFlowCover: View, Equatable {
         }
         .frame(width: side)
         .background(Color(white: floor))
+        .task(id: "\(item.id)|\(item.coverURL?.absoluteString ?? "")") {
+            let targetURL: URL?
+            if let direct = item.coverURL {
+                targetURL = direct
+            } else if let playlistID = item.playlistID {
+                let found = await PlaylistArtworkStore.shared.cover(id: playlistID)
+                guard !Task.isCancelled else { return }
+                let resized = found?.resizedImageURL(768)
+                resolvedURL = resized
+                targetURL = resized
+            } else {
+                targetURL = nil
+            }
+            guard let targetURL else {
+                loadedImage = nil
+                loadedURL = nil
+                return
+            }
+            if let hit = ImageCache.shared.cachedImage(for: targetURL) {
+                loadedImage = hit
+                loadedURL = targetURL
+                return
+            }
+            let fetched = await ImageCache.shared.image(for: targetURL) { preview in
+                guard !Task.isCancelled else { return }
+                loadedImage = preview
+                loadedURL = targetURL
+            }
+            guard !Task.isCancelled, let fetched else { return }
+            loadedImage = fetched
+            loadedURL = targetURL
+        }
     }
 
-    private var face: some View {
-        CoverFlowArtwork(item: item) {
-            ZStack {
-                Color(white: CoverFlowReflection.placeholder(floor: floor))
-                Image(systemName: "music.note")
-                    .font(.system(size: side * 0.2, weight: .medium))
-                    .foregroundStyle(Color(white: Double(1 - floor)).opacity(0.25))
+    @ViewBuilder
+    private func face(image: PlatformImage?) -> some View {
+        Group {
+            if let image {
+                Image(platformImage: image)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+            } else {
+                ZStack {
+                    Color(white: CoverFlowReflection.placeholder(floor: floor))
+                    Image(systemName: "music.note")
+                        .font(.system(size: side * 0.2, weight: .medium))
+                        .foregroundStyle(Color(white: Double(1 - floor)).opacity(0.25))
+                }
             }
         }
         .frame(width: side, height: side)
         .clipped()
-    }
-}
-
-private struct CoverFlowArtwork<Placeholder: View>: View {
-    let item: CoverFlowItem
-    @ViewBuilder let placeholder: () -> Placeholder
-    @State private var resolved: URL?
-
-    var body: some View {
-        CachedAsyncImage(url: item.coverURL ?? resolved, animated: false, placeholder: placeholder)
-            .task(id: item.id) {
-                guard item.coverURL == nil, let playlistID = item.playlistID else { return }
-                let found = await PlaylistArtworkStore.shared.cover(id: playlistID)
-                if !Task.isCancelled { resolved = found?.resizedImageURL(768) }
-            }
     }
 }
 
@@ -499,6 +553,19 @@ private struct CoverFlowScrollWheel: NSViewRepresentable {
             let delta = event.hasPreciseScrollingDeltas ? raw : raw * 12
             if delta != 0 { onScroll(delta) }
             ending?.cancel()
+            // Trackpad gestures report explicit finger/momentum lifecycle phases:
+            // settle once momentum finishes (or immediately if released without momentum)
+            // instead of fighting an ongoing momentum coast.
+            if event.hasPreciseScrollingDeltas, (event.phase != [] || event.momentumPhase != []) {
+                if event.momentumPhase == .ended || event.momentumPhase == .cancelled {
+                    onEnd()
+                } else if event.phase == .ended || event.phase == .cancelled {
+                    let work = DispatchWorkItem { [weak self] in self?.onEnd() }
+                    ending = work
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.06, execute: work)
+                }
+                return
+            }
             let work = DispatchWorkItem { [weak self] in self?.onEnd() }
             ending = work
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: work)

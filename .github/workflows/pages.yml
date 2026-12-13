@@ -3,6 +3,8 @@ name: Pages
 on:
   push:
     branches: [main]
+    # GitHub cannot diff a force push that shares no history with the old
+    # branch, so the filter skips it; run the workflow by hand in that case.
     paths:
       - "site/**"
       - ".github/workflows/pages.yml"

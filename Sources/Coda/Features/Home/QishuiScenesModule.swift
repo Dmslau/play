@@ -4,12 +4,12 @@ import SwiftUI
 import CoreGraphics
 #endif
 
-/// Qishui's listening modes: two rows of cards that scroll sideways.
+/// Qishui's listening modes: four rows of cards that scroll sideways.
 struct QishuiScenesModule: View {
     let scenes: [QishuiListeningScene]
     let isLoading: Bool
     #if os(macOS)
-    @State private var modeIcons: [String: CGImage] = [:]
+    @State private var modeIcons: [String: CGImage] = ListeningModeIcons.cachedThumbnails ?? [:]
     #endif
 
     var body: some View {
@@ -17,7 +17,8 @@ struct QishuiScenesModule: View {
         #if os(macOS)
         QishuiSceneShelf(scenes: shown, isLoading: isLoading, modeIcons: modeIcons)
             .task {
-                let icons = await ListeningModeIcons.thumbnails.value
+                guard modeIcons.isEmpty else { return }
+                let icons = await ListeningModeIcons.loadThumbnails()
                 if !Task.isCancelled { modeIcons = icons }
             }
         #else
@@ -30,7 +31,7 @@ struct QishuiScenesModule: View {
 /// changes re-render only this shelf, and only when the shown scene actually
 /// changes — not on every PlayerService publish.
 private struct QishuiSceneShelf: View {
-    private static let rows = 2
+    private static let rows = 4
     private static let spacing: CGFloat = 10
 
     let scenes: [QishuiListeningScene]
@@ -70,15 +71,11 @@ private struct QishuiSceneShelf: View {
         let columns = (scenes.count + Self.rows - 1) / Self.rows
         return HorizontalPagingScrollView(itemCount: columns, resetKey: scenes.first?.id, pageSize: 10,
                                           horizontalInset: Theme.Layout.contentInset,
-                                          spacing: Self.spacing) { visibleCount in
+                                          spacing: Self.spacing, paginatesLocally: false) { visibleCount in
             LazyHStack(alignment: .top, spacing: Self.spacing) {
                 ForEach(0..<visibleCount, id: \.self) { column in
                     VStack(spacing: Self.spacing) {
-                        ForEach(0..<Self.rows, id: \.self) { row in
-                            if let scene = sceneAt(row: row, column: column, columns: columns) {
-                                card(scene)
-                            }
-                        }
+                        ForEach(scenes.dropFirst(column * Self.rows).prefix(Self.rows)) { scene in card(scene) }
                     }
                 }
             }
@@ -108,18 +105,12 @@ private struct QishuiSceneShelf: View {
         .compatScrollClipDisabled()
     }
 
-    /// The shelf fills each column top-to-bottom; indexing across the rows
-    /// first keeps the on-screen reading order the same as the list order.
-    private func sceneAt(row: Int, column: Int, columns: Int) -> QishuiListeningScene? {
-        let index = row * columns + column
-        return scenes.indices.contains(index) ? scenes[index] : nil
-    }
-
     private func card(_ scene: QishuiListeningScene) -> some View {
         ListeningModeCard(title: scene.title, mode: scene.mode, icon: modeIcon(for: scene.mode),
                           status: status(of: scene)) {
             player.playQishuiScene(scene)
         }
+        .equatable()
     }
 
     private var skeleton: some View {

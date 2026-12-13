@@ -568,7 +568,12 @@ final class FluidBackgroundNativeView: PlatformView {
     private let target = FluidBackgroundLinkTarget()
     private var initialization: Task<Void, Never>?
     private var pendingArtwork: (image: CGImage, id: ObjectIdentifier, key: String?)?
-    private var link: CADisplayLink?
+    private var link: CADisplayLink? {
+        didSet {
+            if let oldValue, oldValue !== link { FrameMeter.forget(oldValue) }
+            RenderActivity.change("动态背景", from: oldValue != nil, to: link != nil)
+        }
+    }
     private var lastTime: CFTimeInterval?
     private var running = false
     private var needsFrame = false
@@ -629,6 +634,7 @@ final class FluidBackgroundNativeView: PlatformView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
     deinit {
         NotificationCenter.default.removeObserver(self)
+        if link != nil { RenderActivity.change("动态背景", from: true, to: false) }
         link?.invalidate()
         initialization?.cancel()
         preparation?.cancel()
@@ -747,6 +753,7 @@ final class FluidBackgroundNativeView: PlatformView {
         guard link == nil else { return }
         #if os(macOS)
         let display = displayLink(target: target, selector: #selector(FluidBackgroundLinkTarget.step(_:)))
+        display.preferredFrameRateRange = CAFrameRateRange(minimum: 20, maximum: 30, preferred: 30)
         #else
         let display = CADisplayLink(target: target, selector: #selector(FluidBackgroundLinkTarget.step(_:)))
         display.preferredFramesPerSecond = 30
@@ -756,6 +763,7 @@ final class FluidBackgroundNativeView: PlatformView {
     }
 
     fileprivate func step(_ display: CADisplayLink) {
+        FrameMeter.record("动态背景", link: display)
         let now = CACurrentMediaTime()
         guard let lastTime else { self.lastTime = now; return }
         guard now - lastTime >= 1.0 / 32 else { return }

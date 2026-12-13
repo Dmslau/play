@@ -1,4 +1,5 @@
-name: github-编译
+name: 编译 IPA
+
 on:
   push:
     branches: [main]
@@ -7,15 +8,21 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   RELEASE_TAG: build-${{ github.run_number }}
   APP_NAME: Coda
-  # 用户明确要求：macos-26 + 固定 Xcode 26.3
+  # 与 ci.yml / release.yml 保持一致：0.1.5 用 runner 默认 Xcode 构建出来的包
+  # 在探索页会崩，固定 26.3 才能复现出可用的结果。
   DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
 
 jobs:
   build:
     runs-on: macos-26
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
@@ -36,6 +43,9 @@ jobs:
           key: ${{ runner.os }}-spm-${{ hashFiles('Package.resolved') }}
           restore-keys: |
             ${{ runner.os }}-spm-
+
+      - name: Build package first (fast failure)
+        run: swift build
 
       - name: Cache Xcode DerivedData
         uses: actions/cache@v4
@@ -69,14 +79,14 @@ jobs:
           name: ${{ env.RELEASE_TAG }}
           files: ${{ env.APP_NAME }}-unsigned.ipa
 
+      # 没有配 BARK_KEY 就跳过，不要因此把整次构建判成失败。
       - name: Bark notification
-        if: always()
+        if: always() && secrets.BARK_KEY != ''
         env:
           BARK_KEY: ${{ secrets.BARK_KEY }}
           JOB_STATUS: ${{ job.status }}
           RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          if [ -z "$BARK_KEY" ]; then echo 'BARK_KEY is not configured'; exit 1; fi
           curl --fail-with-body --retry 3 --get \
             --data-urlencode "title=GitHub Actions ${JOB_STATUS}" \
             --data-urlencode "body=${GITHUB_REPOSITORY} run #${GITHUB_RUN_NUMBER}: ${RUN_URL}" \

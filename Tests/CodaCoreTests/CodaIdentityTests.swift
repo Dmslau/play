@@ -9,6 +9,10 @@ struct CodaIdentityTests {
         #expect(CodaIdentity.namespace(for: "wow.caicai.coda.dev") == "wow.caicai.coda.dev")
         #expect(CodaIdentity.namespace(for: "sb.moe.kumone.dev") == "wow.caicai.coda")
         #expect(CodaIdentity.namespace(for: nil) == "wow.caicai.coda")
+        // Development builds on every device share one sync folder.
+        #expect(CodaIdentity.syncDirectoryName(for: "wow.caicai.coda.dev") == "Coda Dev")
+        #expect(CodaIdentity.syncDirectoryName(for: "wow.caicai.coda.dev2") == "Coda Dev")
+        #expect(CodaIdentity.syncDirectoryName(for: "wow.caicai.coda") == "Coda")
         #expect(CodaPaths.applicationSupport.lastPathComponent == CodaIdentity.namespace)
         #expect(CodaPaths.imageCache.path.contains(CodaIdentity.namespace + "/images"))
     }
@@ -39,10 +43,5 @@ struct CodaIdentityTests {
         let current = MusicAccountManager.LoginTransfer(format: "coda-login", version: 1, accounts: [account])
         let accepted = try MusicAccountManager.decodeLoginTransfer(String(decoding: try encoder.encode(current), as: UTF8.self))
         #expect(accepted.accounts.first?.id == "netease:42")
-    }
-    @Test func requestEncryptionRetainsUpstreamProtocolConstants() {
-        let result = NeteaseCrypto.weapi(payload: Data("{}".utf8))
-        #expect(result["params"] == "5mw8zRQyOCBTOQT0PwAPQxLmYc/qef/kC0BeaiRwIKA=")
-        #expect(result["encSecKey"]?.count == 256)
     }
 }

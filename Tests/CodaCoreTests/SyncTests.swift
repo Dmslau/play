@@ -27,6 +27,36 @@ private final class SyncPeriodicClock {
     }
 }
 
+/// A synced list without an app behind it.
+@MainActor
+final class FakeList<Value: SyncedItem> {
+    var items: [String: Value] = [:]
+    var outcome = SyncOutcome.applied
+    private(set) var applied: [String] = []
+    private(set) var removed: [String] = []
+    private(set) var rounds = 0
+
+    var source: SyncSource<Value> {
+        SyncSource(items: { self.items },
+                   apply: { id, value, _ in
+                       if self.outcome == .applied { self.items[id] = value; self.applied.append(id) }
+                       return self.outcome
+                   },
+                   remove: { id in
+                       if self.outcome == .applied { self.items[id] = nil; self.removed.append(id) }
+                       return self.outcome
+                   },
+                   finish: { self.rounds += 1 })
+    }
+}
+
+extension SyncedAccount {
+    static func fixture(_ userID: String, token: String = "synthetic-session", provider: MusicProvider = .qq) -> SyncedAccount {
+        SyncedAccount(provider: provider, userID: userID, nickname: "Fixture", avatarURL: nil,
+                      credentials: ["userid": userID, "token": token])
+    }
+}
+
 // Preference tests temporarily edit the shared SettingsManager.
 @Suite("Cross-device sync", .serialized)
 struct SyncTests {
@@ -94,25 +124,52 @@ struct SyncTests {
         #expect(localRecord.payload?.fields[SettingsManager.Keys.annotation]?.value == .string(LyricsAnnotation.off.rawValue))
         await repository.disconnect(connectionID: connection)
     }
-    @Test @MainActor func highestQualityIsPersistedSyncedAndUnaffectedByLegacyRecords() throws {
+    @Test @MainActor func networkQualitiesSyncAndLegacyRecordsAreIgnored() throws {
         let settings = SettingsManager.shared
-        let original = settings.alwaysHighestAudioQuality
-        defer { settings.alwaysHighestAudioQuality = original }
+        let wifi = settings.wifiPlaybackQuality, cellular = settings.cellularPlaybackQuality
+        let highest = settings.alwaysHighestAudioQuality, quality = settings.audioQuality
+        defer {
+            settings.wifiPlaybackQuality = wifi
+            settings.cellularPlaybackQuality = cellular
+            settings.alwaysHighestAudioQuality = highest
+            settings.audioQuality = quality
+        }
         let revision = SyncRevision(counter: 501, deviceID: UUID())
         try settings.applySyncPreferences(SyncedPreferences(fields: [
-            SettingsManager.Keys.highestQuality: .init(value: .boolean(true), revision: revision)
+            SettingsManager.Keys.wifiQuality: .init(value: .string(PlaybackQualityLevel.highest.rawValue), revision: revision),
+            SettingsManager.Keys.cellularQuality: .init(value: .string(PlaybackQualityLevel.standard.rawValue), revision: revision),
         ]))
+        #expect(settings.wifiPlaybackQuality == .highest)
+        #expect(settings.cellularPlaybackQuality == .standard)
+        #expect(settings.syncPreferences[SettingsManager.Keys.wifiQuality] == .string("highest"))
+        #expect(settings.syncPreferences[SettingsManager.Keys.highestQuality] == nil)
+        // The device's own network decides the effective tier.
+        settings.updateNetwork(metered: false)
         #expect(settings.alwaysHighestAudioQuality)
-        #expect(UserDefaults.standard.bool(forKey: SettingsManager.Keys.highestQuality))
-        #expect(settings.syncPreferences[SettingsManager.Keys.highestQuality] == .boolean(true))
-        try settings.applySyncPreferences(SyncedPreferences())
+        var announced: [PlaybackQualityLevel] = []
+        let announcement = settings.networkQualityChanged.sink { announced.append($0) }
+        settings.updateNetwork(metered: true)
+        settings.updateNetwork(metered: true)
+        announcement.cancel()
+        // A move to the other network announces its tier once, for the next song.
+        #expect(announced == [.standard])
+        #expect(!settings.alwaysHighestAudioQuality)
+        #expect(settings.audioQuality == .standard)
+        // A change while on a network becomes that network's slider value.
+        settings.audioQuality = .lossless
+        #expect(settings.cellularPlaybackQuality == .lossless)
+        #expect(settings.wifiPlaybackQuality == .highest)
+        settings.updateNetwork(metered: false)
+        // Older devices sync a single preference; it no longer applies.
+        try settings.applySyncPreferences(SyncedPreferences(fields: [
+            SettingsManager.Keys.highestQuality: .init(value: .boolean(false), revision: revision)
+        ]))
         #expect(settings.alwaysHighestAudioQuality)
         #expect(throws: SyncError.self) {
             try settings.applySyncPreferences(SyncedPreferences(fields: [
-                SettingsManager.Keys.highestQuality: .init(value: .string("true"), revision: revision)
+                SettingsManager.Keys.wifiQuality: .init(value: .string("loud"), revision: revision)
             ]))
         }
-        #expect(settings.alwaysHighestAudioQuality)
     }
 
     @Test @MainActor func retiredAppearancePreferencesCannotOverrideFixedDefaults() throws {
@@ -179,20 +236,17 @@ struct SyncTests {
                                       repeatMode: "off", shuffled: false, automaticOrder: false, isFM: false, progress: 20)
         try await repository.writePlayback(SyncRecord(revision: .init(counter: 1, deviceID: remote),
                                                        deviceName: "Fixture", payload: session), connectionID: connection)
-        let login = SyncedLogin(accountID: 42, nickname: "Fixture", cookies: ["MUSIC_U": "synthetic-session"])
-        try await repository.write(SyncRecord(revision: .init(counter: 2, deviceID: remote), deviceName: "Fixture", payload: login),
-                                   domain: .login, connectionID: connection)
         await repository.disconnect(connectionID: connection)
         let service = SyncService(defaults: defaults, deviceIdentity: { UUID() }, playbackContext: { (session, 42) })
         await service.connect(to: root)
-        #expect(service.sessions.count == 1 && service.logins.count == 1)
+        #expect(service.sessions.count == 1)
         let bookmark = defaults.data(forKey: "sync.directoryBookmark")
         let folder = root.appendingPathComponent("Coda")
         try FileManager.default.removeItem(at: folder)
         if replacedWithFile { try Data("not a directory".utf8).write(to: folder) }
         await service.synchronizeNow()
         #expect(service.enabled && !service.connected)
-        #expect(service.sessions.isEmpty && service.logins.isEmpty)
+        #expect(service.sessions.isEmpty)
         #expect(service.errorMessage == SyncError.unavailable.localizedDescription)
         #expect(defaults.data(forKey: "sync.directoryBookmark") == bookmark)
         #expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("Devices").path))
@@ -254,104 +308,6 @@ struct SyncTests {
         await service.disable()
     }
 
-    @Test @MainActor func loginWithdrawalSurvivesAnUnreadableOwnRecordAndDoesNotEchoAfterReset() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("coda-login-withdrawal-\(UUID())")
-        defer { try? FileManager.default.removeItem(at: root) }
-        let suite = "coda-login-withdrawal-defaults-\(UUID())"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let repository = SyncRepository()
-        let connection = UUID()
-        _ = try await repository.connect(to: root, connectionID: connection)
-        let device = UUID()
-        let login = SyncedLogin(accountID: 42, nickname: "Fixture", cookies: ["MUSIC_U": "synthetic-session"])
-        try await repository.write(SyncRecord(revision: .init(counter: 100, deviceID: device), deviceName: "Local", payload: login),
-                                   domain: .login, connectionID: connection)
-        let loginSync = LoginSync()
-        let clock = SyncRevisionClock(defaults: defaults, deviceID: device, deviceName: "Local")
-        try await loginSync.read(repository: repository, connectionID: connection, clock: clock)
-        let loginFile = root.appendingPathComponent("Coda/Devices/\(device.uuidString)/login.json")
-        try Data("broken".utf8).write(to: loginFile, options: .atomic)
-        try await loginSync.read(repository: repository, connectionID: connection, clock: clock)
-        _ = try await loginSync.publish(repository: repository, connectionID: connection, clock: clock)
-        let writtenBytes = try Data(contentsOf: loginFile)
-        let withdrawnRecord = try JSONDecoder().decode(SyncRecord<SyncedLogin>.self, from: writtenBytes)
-        #expect(withdrawnRecord.payload == nil && withdrawnRecord.revision.counter > 100)
-        loginSync.resetConnection()
-        try await loginSync.read(repository: repository, connectionID: connection, clock: clock)
-        _ = try await loginSync.publish(repository: repository, connectionID: connection, clock: clock)
-        #expect(try Data(contentsOf: loginFile) == writtenBytes)
-        await repository.disconnect(connectionID: connection)
-    }
-
-    @Test @MainActor func onlyAnotherDevicesOfferKeepsASessionAlive() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("coda-login-revocation-\(UUID())")
-        defer { try? FileManager.default.removeItem(at: root) }
-        let suite = "coda-login-revocation-defaults-\(UUID())"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let device = UUID()
-        let remote = UUID()
-        let connection = UUID()
-        let repository = SyncRepository()
-        _ = try await repository.connect(to: root, connectionID: connection)
-        let loginSync = LoginSync()
-        let clock = SyncRevisionClock(defaults: defaults, deviceID: device, deviceName: "Local")
-        let login = SyncedLogin(accountID: 42, nickname: "Fixture", cookies: ["MUSIC_U": "synthetic-shared"])
-        #expect(!loginSync.isAccountSharedElsewhere(accountID: 42, deviceID: device))
-        // This device's own offer is no reason to keep its session alive.
-        try await repository.write(SyncRecord(revision: .init(counter: 1, deviceID: device), deviceName: "Local", payload: login),
-                                   domain: .login, connectionID: connection)
-        try await loginSync.read(repository: repository, connectionID: connection, clock: clock)
-        #expect(!loginSync.isAccountSharedElsewhere(accountID: 42, deviceID: device))
-        try await repository.write(SyncRecord(revision: .init(counter: 2, deviceID: remote), deviceName: "Remote", payload: login),
-                                   domain: .login, connectionID: connection)
-        try await loginSync.read(repository: repository, connectionID: connection, clock: clock)
-        #expect(loginSync.isAccountSharedElsewhere(accountID: 42, deviceID: device))
-        #expect(!loginSync.isAccountSharedElsewhere(accountID: 7, deviceID: device))
-        loginSync.resetConnection()
-        #expect(!loginSync.isAccountSharedElsewhere(accountID: 42, deviceID: device))
-        try await loginSync.read(repository: repository, connectionID: connection, clock: clock)
-        #expect(loginSync.isAccountSharedElsewhere(accountID: 42, deviceID: device))
-        // Once the other device signs out, the last one out revokes.
-        let withdrawn = SyncRecord<SyncedLogin>(revision: .init(counter: 3, deviceID: remote), deviceName: "Remote", payload: nil)
-        try await repository.write(withdrawn, domain: .login, connectionID: connection)
-        try await loginSync.read(repository: repository, connectionID: connection, clock: clock)
-        #expect(!loginSync.isAccountSharedElsewhere(accountID: 42, deviceID: device))
-        await repository.disconnect(connectionID: connection)
-    }
-
-    @Test func passphraseSealedOffersFromOlderBuildsAreIgnored() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("coda-login-legacy-\(UUID())")
-        defer { try? FileManager.default.removeItem(at: root) }
-        let repository = SyncRepository()
-        let connection = UUID()
-        _ = try await repository.connect(to: root, connectionID: connection)
-        let device = UUID()
-        let file = root.appendingPathComponent("Coda/Devices/\(device.uuidString)/login.json")
-        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let legacy = """
-        {"deviceName":"Mac","payload":{"accountID":42,"keyID":"\(UUID().uuidString)","nickname":"Fixture",\
-        "sealedCookies":"AAAA"},"revision":{"counter":1,"deviceID":"\(device.uuidString)"},"schemaVersion":1,\
-        "updatedAt":0}
-        """
-        try Data(legacy.utf8).write(to: file)
-        let records = try await repository.read(.login, as: SyncedLogin.self, connectionID: connection)
-        #expect(records.count == 1 && records.first?.payload?.cookies.isEmpty == true)
-        #expect(SyncedLogin.availableAccounts(in: records, excluding: UUID()).isEmpty)
-        await repository.disconnect(connectionID: connection)
-    }
-
-    @Test(arguments: [false, true])
-    @MainActor func signOutWithoutPublicationStillRequiresServerRevocation(syncEnabled: Bool) throws {
-        let suite = "coda-login-revocation-consent-\(UUID())"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        defaults.set(syncEnabled, forKey: "sync.enabled")
-        let service = SyncService(defaults: defaults)
-        #expect(service.shouldRevokeLoginSession(accountID: 42))
-    }
-
     @Test @MainActor func reconnectWithdrawsAnOldOfferEvenWhenItsQueueIsMissing() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("coda-withdraw-missing-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -408,42 +364,6 @@ struct SyncTests {
         #expect(SecItemDelete(query as CFDictionary) == errSecSuccess)
         // The process keeps its resolved identity without another Keychain read.
         #expect(try await SyncDeviceIdentity.load(service: keychainService) == identity)
-    }
-
-    @Test(arguments: ["malformed", "newer", "invalid-payload"])
-    func oneInvalidLoginFileDoesNotHideOtherAccounts(failure: String) async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("coda-partial-login-\(UUID())")
-        defer { try? FileManager.default.removeItem(at: root) }
-        let repository = SyncRepository()
-        let connection = UUID()
-        _ = try await repository.connect(to: root, connectionID: connection)
-        let login = SyncedLogin(accountID: 42, nickname: "Fixture", cookies: ["MUSIC_U": "synthetic-session"])
-        let good = SyncRecord(revision: .init(counter: 1, deviceID: UUID()), deviceName: "Mac", payload: login)
-        let badLogin = SyncedLogin(accountID: 99, nickname: "Invalid", cookies: [:])
-        let bad = SyncRecord(revision: .init(counter: 2, deviceID: UUID()), deviceName: "iPhone", payload: badLogin)
-        for record in [good, bad] {
-            try await repository.write(record, domain: .login, connectionID: connection)
-        }
-        let file = root.appendingPathComponent("Coda/Devices/\(bad.id.uuidString)/login.json")
-        if failure == "malformed" {
-            try Data("invalid JSON".utf8).write(to: file)
-        } else if failure == "newer" {
-            var object = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(bad)) as? [String: Any])
-            object["schemaVersion"] = 2
-            try JSONSerialization.data(withJSONObject: object).write(to: file)
-        }
-        let records = try await repository.read(.login, as: SyncedLogin.self, connectionID: connection)
-        #expect(SyncedLogin.availableAccounts(in: records, excluding: UUID()).map(\.id) == [good.id])
-        await repository.disconnect(connectionID: connection)
-    }
-
-    @Test func invalidLatestLoginDoesNotResurrectItsOlderCredential() {
-        let device = UUID()
-        let login = SyncedLogin(accountID: 42, nickname: "Fixture", cookies: ["MUSIC_U": "synthetic-session"])
-        let old = SyncRecord(revision: .init(counter: 1, deviceID: device), deviceName: "Mac", payload: login)
-        let invalid = SyncRecord(revision: .init(counter: 2, deviceID: device), deviceName: "Mac",
-                                 payload: SyncedLogin(accountID: 42, nickname: "Invalid", cookies: [:]))
-        #expect(SyncedLogin.availableAccounts(in: [old, invalid], excluding: UUID()).isEmpty)
     }
 
     @Test @MainActor func reinstallReusesItsDeviceAndExcludesItsOwnPlayback() async throws {
@@ -530,7 +450,7 @@ struct SyncTests {
     }
 
     @Test(arguments: [SyncRepository.Domain.preferences, .playback])
-    @MainActor func failedDomainDoesNotBlockLoginWithdrawalOrOtherDomains(domain: SyncRepository.Domain) async throws {
+    @MainActor func failedDomainDoesNotBlockAccountsOrOtherDomains(domain: SyncRepository.Domain) async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("coda-domain-failure-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }
         let suite = "coda-domain-failure-defaults-\(UUID())"
@@ -551,25 +471,22 @@ struct SyncTests {
         let playbackRecord = SyncRecord(revision: revision, deviceName: "Remote", payload: session)
         try await repository.write(preferenceRecord, domain: .preferences, connectionID: connection)
         try await repository.writePlayback(playbackRecord, connectionID: connection)
-        let login = SyncedLogin(accountID: 42, nickname: "Fixture", cookies: ["MUSIC_U": "synthetic-session"])
-        for device in [local, remote] {
-            try await repository.write(SyncRecord(revision: .init(counter: 31, deviceID: device),
-                                                   deviceName: "Fixture", payload: login), domain: .login, connectionID: connection)
-        }
+        let account = SyncedAccount.fixture("42")
+        try await repository.write(SyncRecord(revision: revision, deviceName: "Remote", payload: SyncedCollection(
+            entries: [account.id: SyncedEntry(value: account, revision: revision)])), domain: .accounts, connectionID: connection)
+        let accounts = FakeList<SyncedAccount>()
         let brokenFile = root.appendingPathComponent("Coda/Devices/\(remote.uuidString)/\(domain.rawValue).json")
         try Data("invalid JSON".utf8).write(to: brokenFile, options: .atomic)
-        let service = SyncService(defaults: defaults, deviceIdentity: { local })
+        let service = SyncService(defaults: defaults, accounts: accounts.source, deviceIdentity: { local })
         await service.connect(to: root)
         #expect(service.connected)
         #expect(service.errorMessage != nil)
-        #expect(service.logins.map(\.id) == [remote])
+        #expect(accounts.items == [account.id: account])
         if domain == .preferences { #expect(service.sessions.map(\.id) == [remote]) }
         else {
             let records = try await repository.read(.preferences, as: SyncedPreferences.self, connectionID: connection)
             #expect(records.first { $0.id == local }?.payload?.fields["future-option"] != nil)
         }
-        let loginRecords = try await repository.read(.login, as: SyncedLogin.self, connectionID: connection)
-        #expect(try #require(loginRecords.first { $0.id == local }).payload == nil)
         if domain == .preferences {
             try await repository.write(preferenceRecord, domain: .preferences, connectionID: connection)
         } else {
@@ -763,115 +680,6 @@ struct SyncTests {
         #expect(forward.fields["future-setting"] == b)
     }
 
-    @Test func directoryLoginsCollapseAccountsAfterResolvingDeviceDeletions() throws {
-        let login = SyncedLogin(accountID: 42, nickname: "Fixture", cookies: ["MUSIC_U": "synthetic-session"])
-        let mac = UUID()
-        let phone = UUID()
-        let receiver = UUID()
-        let first = SyncRecord(revision: .init(counter: 1, deviceID: mac), deviceName: "Mac", payload: login)
-        let duplicate = SyncRecord(revision: .init(counter: 2, deviceID: phone), deviceName: "iPhone", payload: login)
-        let withdrawn = SyncRecord<SyncedLogin>(revision: .init(counter: 3, deviceID: phone), deviceName: "iPhone", payload: nil)
-        let accounts = SyncedLogin.availableAccounts(in: [first, duplicate], excluding: receiver)
-        #expect(accounts.map(\.id) == [phone])
-        let remaining = SyncedLogin.availableAccounts(in: [duplicate, withdrawn, first], excluding: receiver)
-        #expect(remaining.map(\.id) == [mac])
-        #expect(SyncedLogin.availableAccounts(in: [duplicate, withdrawn, first], excluding: mac).isEmpty)
-
-        #expect(throws: SyncError.self) { try SyncedLogin(accountID: 42, nickname: "Fixture", cookies: [:]).validate() }
-        #expect(throws: SyncError.self) { try SyncedLogin(accountID: 0, nickname: "Fixture", cookies: login.cookies).validate() }
-    }
-
-    @Test func loginUsesOneFileAndSupportsWithdrawal() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("coda-login-format-\(UUID())")
-        defer { try? FileManager.default.removeItem(at: root) }
-        let repository = SyncRepository()
-        let connection = UUID()
-        _ = try await repository.connect(to: root, connectionID: connection)
-        let login = SyncedLogin(accountID: 42, nickname: "Fixture", cookies: ["MUSIC_U": "synthetic-session"])
-        let record = SyncRecord(revision: .init(counter: 1, deviceID: UUID()), deviceName: "Mac", payload: login)
-        try await repository.write(record, domain: .login, connectionID: connection)
-        let device = root.appendingPathComponent("Coda/Devices/\(record.id.uuidString)")
-        #expect(try FileManager.default.contentsOfDirectory(atPath: device.path) == ["login.json"])
-        let received = try await repository.read(.login, as: SyncedLogin.self, connectionID: connection)
-        let imported = SyncedLogin.availableAccounts(in: received, excluding: UUID())
-        #expect(imported.count == 1)
-        #expect(imported.first?.payload == login)
-        let tombstone = SyncRecord<SyncedLogin>(revision: .init(counter: 2, deviceID: record.id), deviceName: "Mac", payload: nil)
-        try await repository.write(tombstone, domain: .login, connectionID: connection)
-        let withdrawn = try await repository.read(.login, as: SyncedLogin.self, connectionID: connection)
-        #expect(SyncedLogin.availableAccounts(in: withdrawn, excluding: UUID()).isEmpty)
-        await repository.disconnect(connectionID: connection)
-    }
-
-    @Test @MainActor func failedDirectoryChangeRevokesPreviouslyOfferedLogins() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("coda-login-reconnect-\(UUID())")
-        defer { try? FileManager.default.removeItem(at: root) }
-        let suite = "coda-sync-reconnect-\(UUID())"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let repository = SyncRepository()
-        let connection = UUID()
-        _ = try await repository.connect(to: root, connectionID: connection)
-        let record = SyncRecord(revision: .init(counter: 1, deviceID: UUID()), deviceName: "Mac", payload: SyncedLogin(accountID: 42, nickname: "Fixture", cookies: ["MUSIC_U": "synthetic-session"]))
-        try await repository.write(record, domain: .login, connectionID: connection)
-        let identity = UUID()
-        let service = SyncService(defaults: defaults, deviceIdentity: { identity })
-        await service.connect(to: root)
-        #expect(service.connected)
-        #expect(service.logins.map(\.id) == [record.id])
-
-        let invalidDirectory = root.appendingPathComponent("not-a-directory")
-        try Data().write(to: invalidDirectory)
-        await service.connect(to: invalidDirectory)
-        #expect(!service.connected && service.logins.isEmpty)
-        #expect(service.errorMessage != nil)
-        await #expect(throws: CancellationError.self) { try await service.importLogin(record) }
-        await service.connect(to: root)
-        #expect(service.connected)
-        await service.disable()
-        #expect(!service.connected)
-        #expect(try await service.enable())
-        #expect(service.connected)
-        await service.disable()
-        await repository.disconnect(connectionID: connection)
-    }
-
-    @Test func localSignOutKeepsTheOtherDevicesSharedLoginAvailableForReturn() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("coda-return-login-\(UUID())")
-        defer { try? FileManager.default.removeItem(at: root) }
-        let repository = SyncRepository()
-        let connection = UUID()
-        _ = try await repository.connect(to: root, connectionID: connection)
-        let mac = UUID()
-        let phone = UUID()
-        let macClient = NeteaseClient(cookieDirectory: root.appendingPathComponent("mac"))
-        let phoneClient = NeteaseClient(cookieDirectory: root.appendingPathComponent("phone"))
-        macClient.setCookies(["MUSIC_U": "synthetic-shared-session"])
-        let login = SyncedLogin(accountID: 42, nickname: "Fixture", cookies: macClient.authenticationCookies())
-        try await repository.write(SyncRecord(revision: .init(counter: 1, deviceID: mac), deviceName: "Mac",
-                                              payload: login), domain: .login, connectionID: connection)
-
-        try phoneClient.replaceAuthentication(with: login.cookies)
-        let received = SyncedLogin(accountID: 42, nickname: "Fixture", cookies: phoneClient.authenticationCookies())
-        try await repository.write(SyncRecord(revision: .init(counter: 2, deviceID: phone), deviceName: "iPhone",
-                                              payload: received), domain: .login, connectionID: connection)
-        try macClient.clearAuthCookies()
-        let signedOut = SyncRecord<SyncedLogin>(revision: .init(counter: 3, deviceID: mac), deviceName: "Mac",
-                                                payload: nil)
-        try await repository.write(signedOut, domain: .login, connectionID: connection)
-
-        #expect(!macClient.isLoggedIn)
-        #expect(phoneClient.isLoggedIn)
-        let records = try await repository.read(.login, as: SyncedLogin.self, connectionID: connection)
-        let accounts = SyncedLogin.availableAccounts(in: records, excluding: mac)
-        #expect(accounts.map(\.id) == [phone])
-        let returnLogin = try #require(accounts.first?.payload)
-        try macClient.replaceAuthentication(with: returnLogin.cookies)
-        #expect(macClient.isLoggedIn)
-        #expect(NeteaseClient(cookieDirectory: root.appendingPathComponent("phone")).isLoggedIn)
-        await repository.disconnect(connectionID: connection)
-    }
-
     @Test func repeatedSongsPreserveTheirCursorAndPlayNextTrack() throws {
         let track = try JSONDecoder().decode(Track.self, from: Data("{\"id\":1,\"name\":\"Fixture\",\"dt\":200000}".utf8))
         let next = try JSONDecoder().decode(Track.self, from: Data("{\"id\":2,\"name\":\"Next\"}".utf8))
@@ -938,20 +746,6 @@ struct SyncTests {
         }
     }
 
-    @Test func validationClientCannotPersistReceivedCredentials() throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("coda-auth-sync-\(UUID())")
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let client = NeteaseClient(cookieDirectory: directory, configuration: .ephemeral, persistsCookies: false)
-        client.setCookies(["MUSIC_U": "synthetic-received-session"])
-        #expect(client.isLoggedIn)
-        // Installation identity may be persisted, but received credentials must stay in memory.
-        let files = try FileManager.default.contentsOfDirectory(atPath: directory.path)
-        #expect(files == ["device-id"])
-        #expect(!FileManager.default.fileExists(atPath: directory.appendingPathComponent("cookies.json").path))
-        let identity = try String(contentsOf: directory.appendingPathComponent("device-id"), encoding: .utf8)
-        #expect(!identity.contains("synthetic-received-session"))
-    }
-
     @Test(arguments: [Int?(42), Int?(99), nil])
     func handoffRequiresTheSameSignedInAccount(accountID: Int?) throws {
         let publicTrack = try JSONDecoder().decode(Track.self, from: Data("{\"id\":1,\"name\":\"Public\"}".utf8))
@@ -970,35 +764,6 @@ struct SyncTests {
                                            currentIndex: 0, currentTrack: publicTrack, playNext: [], source: .none,
                                            repeatMode: "off", shuffled: false, automaticOrder: false, isFM: false, progress: 0)
         #expect(throws: SyncError.self) { try guestSession.validateAccess(accountID: nil) }
-    }
-
-    @Test func authenticationReplacementPreservesDeviceCookiesAndDropsOldCSRF() throws {
-        let client = NeteaseClient(configuration: .ephemeral, persistsCookies: false)
-        client.setCookies(["MUSIC_U": "synthetic-old", "__csrf": "synthetic-old-csrf", "device": "local-device"])
-        let before = client.authenticationFingerprint
-        try client.replaceAuthentication(with: ["MUSIC_U": "synthetic-new"])
-        #expect(client.cookie(named: "MUSIC_U") == "synthetic-new")
-        #expect(client.cookie(named: "__csrf") == nil)
-        #expect(client.cookie(named: "device") == "local-device")
-        #expect(client.authenticationFingerprint != before)
-    }
-
-    @Test(arguments: [false, true])
-    func failedAuthenticationPersistenceLeavesTheLiveLoginIntact(signingOut: Bool) throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("coda-sync-auth-failure-\(UUID())")
-        defer { try? FileManager.default.removeItem(at: root) }
-        let client = NeteaseClient(cookieDirectory: root)
-        client.setCookies(["MUSIC_U": "synthetic-current"])
-        let binding = client.authenticationFingerprint
-        let file = root.appendingPathComponent("cookies.json")
-        try FileManager.default.removeItem(at: file)
-        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: true)
-        #expect(throws: (any Error).self) {
-            if signingOut { try client.clearAuthCookies() }
-            else { try client.replaceAuthentication(with: ["MUSIC_U": "synthetic-received"]) }
-        }
-        #expect(client.cookie(named: "MUSIC_U") == "synthetic-current")
-        #expect(client.authenticationFingerprint == binding)
     }
 
     @Test func renamedRepositoryIsReusedAndNewerDataIsNotOverwritten() async throws {

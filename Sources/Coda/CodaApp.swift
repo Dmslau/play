@@ -10,7 +10,6 @@ public struct CodaApp: App {
     @StateObject private var settings = SettingsManager.shared
     @StateObject private var toasts = ToastCenter.shared
     @StateObject private var shortcuts = ShortcutManager.shared
-    @Environment(\.openWindow) private var openWindow
 
     public init() {}
 
@@ -43,6 +42,13 @@ public struct CodaApp: App {
                     NotificationCenter.default.post(name: .showSettings, object: nil)
                 }
                 .keyboardShortcut(",", modifiers: .command)
+            }
+
+            CommandGroup(after: .toolbar) {
+                Button(settings.wideCoverFlowEnabled ? String(localized: "切换为一般样式") : String(localized: "切换为封面流")) {
+                    NotificationCenter.default.post(name: .toggleCoverFlow, object: nil)
+                }
+                .keyboardShortcut("\\", modifiers: .command)
             }
 
             CommandMenu("播放") {
@@ -90,30 +96,8 @@ public struct CodaApp: App {
                 }
                 .keyboardShortcut(shortcuts.shortcut(for: .toggleQueue, isGlobal: false).keyboardShortcut)
             }
-
-            #if DEBUG
-            // Developer tooling, DEBUG builds only (`Scripts/build-app.sh`
-            // defaults to debug, so the listening machine still gets it).
-            // Inert until opened — see `AutoMixDebugModel`.
-            CommandMenu(AutoMixDebugPanel.menuTitle) {
-                Button {
-                    openWindow(id: AutoMixDebugPanel.windowID)
-                } label: {
-                    Text(verbatim: "AutoMix Debug")
-                }
-                .keyboardShortcut("d", modifiers: [.command, .shift])
-            }
-            #endif
         }
 
-        #if DEBUG
-        Window(AutoMixDebugPanel.windowTitle, id: AutoMixDebugPanel.windowID) {
-            AutoMixDebugPanel()
-                .preferredColorScheme(settings.appearance.colorScheme)
-        }
-        .defaultSize(width: 460, height: 620)
-        .windowResizability(.contentMinSize)
-        #endif
 
     }
 }
@@ -133,6 +117,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Self.shared = self
+        RunLog.recordLaunch()
+        PerformanceMonitor.shared.start()
+        // 已订阅的 GitHub 音源仓库每天最多自动更新一次。
+        Task { @MainActor in CustomSourceStore.shared.checkAndUpdateOnLaunch() }
         // Drive NSApp.appearance from the setting so the NATIVE window chrome
         // (both main and Settings window titlebars/forms) tracks it. SwiftUI's
         // `.preferredColorScheme` alone doesn't reliably revert the native
@@ -150,6 +138,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        RunLog.info(.app, "退出应用")
         PlayerService.shared.checkpointPlayback()
         PlaybackStateStorage.flush()
     }

@@ -3,14 +3,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Coda · 原生多平台音乐客户端</title>
+  <title>Coda · 原生音乐客户端</title>
   <meta name="description" content="面向 macOS、iPhone 与 iPad 的原生 SwiftUI 音乐客户端">
   <meta property="og:title" content="Coda">
   <meta property="og:description" content="面向 macOS、iPhone 与 iPad 的原生 SwiftUI 音乐客户端。">
   <meta property="og:image" content="assets/icon.png">
   <link rel="icon" href="assets/icon-256.png">
   <link rel="apple-touch-icon" href="assets/icon-256.png">
-  <link rel="stylesheet" href="style.css?v=20261204">
+  <link rel="stylesheet" href="style.css?v=20261212">
 </head>
 <body>
   <header class="nav">
@@ -61,46 +61,10 @@
       </div>
     </section>
 
-    <!-- 支持的平台 -->
-    <section class="services" aria-label="支持的音乐平台">
-      <div class="container services-inner">
-        <span class="services-label">已接入</span>
-        <ul>
-          <li>网易云音乐</li>
-          <li>QQ 音乐</li>
-          <li>酷狗音乐</li>
-          <li>汽水音乐</li>
-          <li>波点音乐</li>
-        </ul>
-      </div>
-    </section>
+  
 
     <!-- 功能：三个大板块 -->
     <div id="features">
-      <section class="showcase showcase-platforms" aria-labelledby="sc-platforms">
-        <div class="container showcase-inner">
-          <div class="showcase-copy">
-            <p class="eyebrow">多平台合一</p>
-            <h2 id="sc-platforms">所有曲库，<br>一个入口。</h2>
-            <p>网易云音乐、QQ 音乐、酷狗音乐、汽水音乐和波点音乐，在同一个界面里搜索、收藏和播放。扫码或导入凭证登录，启用的平台一起工作，首页、探索、搜索与音乐库按账号合并展示。</p>
-            <ul class="chips">
-              <li><i style="--c:#e60026"></i>网易云音乐</li>
-              <li><i style="--c:#31c27c"></i>QQ 音乐</li>
-              <li><i style="--c:#2b8bf2"></i>酷狗音乐</li>
-              <li><i style="--c:#7c5cff"></i>汽水音乐</li>
-              <li><i style="--c:#f5b800"></i>波点音乐</li>
-            </ul>
-            <p class="fine">各平台可用功能不同，以应用内为准。</p>
-          </div>
-          <div class="showcase-visual showcase-visual-grid">
-            <img loading="lazy" src="assets/screenshots/ios/home.png" alt="聚合首页" width="752" height="1492">
-            <img loading="lazy" src="assets/screenshots/ios/explore.png" alt="聚合探索" width="752" height="1492">
-            <img loading="lazy" src="assets/screenshots/ios/search.png" alt="聚合搜索" width="752" height="1492">
-            <img loading="lazy" src="assets/screenshots/ios/library.png" alt="音乐库" width="752" height="1492">
-          </div>
-        </div>
-      </section>
-
       <section class="showcase showcase-lyrics showcase-reverse" aria-labelledby="sc-lyrics">
         <div class="container showcase-inner">
           <div class="showcase-copy">
@@ -142,13 +106,12 @@
         <div class="container showcase-inner">
           <div class="showcase-copy">
             <p class="eyebrow">Cover Flow</p>
-            <h2 id="sc-coverflow">横过来，<br>翻一翻封面。</h2>
+            <h2 id="sc-coverflow">摇一摇，<br>横过来。</h2>
             <p>iPhone 横屏时，音乐库、收藏专辑、歌单与专辑详情变成带倒影的封面流。打开歌单或专辑时封面翻转进入，滑过每张封面都有轻微的触感反馈。</p>
             <ul class="chips">
               <li>倒影封面流</li>
               <li>翻转过渡</li>
               <li>触感反馈</li>
-              <li>迷你播放栏</li>
             </ul>
           </div>
           <!-- 实际录屏：视频垫在横置的 iPhone 外壳下面 -->
@@ -224,6 +187,7 @@
             <ol>
               <li>下载 <code>Coda-x.y.z.zip</code> 并解压到“应用程序”。</li>
               <li>首次打开被拦截时，前往 <strong>系统设置 → 隐私与安全性</strong>，点击 <strong>仍要打开</strong>。</li>
+              <li>在 <strong>设置 → 插件</strong> 添加你信任的插件。</li>
             </ol>
             <a class="btn btn-primary" href="https://github.com/Wow-CaiCai/Coda/releases">下载 Mac 版</a>
           </article>
@@ -233,6 +197,7 @@
             <ol>
               <li>下载 <code>Coda-iOS-x.y.z.ipa</code>。</li>
               <li>用 AltStore 或 SideStore 以你自己的 Apple ID 签名安装。</li>
+              <li>在 <strong>设置 → 插件</strong> 添加你信任的插件。</li>
             </ol>
             <a class="btn btn-primary" href="https://github.com/Wow-CaiCai/Coda/releases">下载 iOS 版</a>
           </article>

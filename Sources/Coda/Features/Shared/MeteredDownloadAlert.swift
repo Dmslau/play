@@ -1,4 +1,7 @@
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 
 /// Downloads that would run on cellular, a hotspot or Low Data Mode ask once
 /// before they start. Menus cannot host an alert, so the request is published
@@ -111,12 +114,14 @@ struct MeteredDownloadAlert: ViewModifier {
                 if enabled, $0 == nil { center.sourceRequest = nil }
             })) { request in
                 DownloadSourcePicker(track: request.track)
+                    .modifier(FollowsAppAppearance())
             }
             .background(Color.clear.sheet(item: Binding(get: { enabled ? center.playbackSourceRequest : nil }, set: {
                 if enabled, $0 == nil { center.playbackSourceRequest = nil }
             })) { request in
                 PlaybackSourcePicker(track: request.track)
                     .environmentObject(PlayerService.shared)
+                    .modifier(FollowsAppAppearance())
             })
     }
 
@@ -127,9 +132,46 @@ struct MeteredDownloadAlert: ViewModifier {
     }
 }
 
+/// A sheet presented from the player, which is always dark, takes the
+/// app's own appearance again: the 主题 setting, else the system's. Sheets
+/// inherit the presenter's `colorScheme`, so without this they stay dark
+/// whatever the theme.
+struct FollowsAppAppearance: ViewModifier {
+    @ObservedObject private var settings = SettingsManager.shared
+    /// Bumped when the system appearance changes while the sheet is open.
+    @State private var systemScheme = Self.currentSystemScheme
+
+    func body(content: Content) -> some View {
+        let scheme = settings.appearance.colorScheme ?? systemScheme
+        content
+            .environment(\.colorScheme, scheme)
+            #if os(iOS)
+            .preferredColorScheme(scheme)
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+                systemScheme = Self.currentSystemScheme
+            }
+            #else
+            .onReceive(DistributedNotificationCenter.default().publisher(for: Notification.Name("AppleInterfaceThemeChangedNotification"))) { _ in
+                DispatchQueue.main.async { systemScheme = Self.currentSystemScheme }
+            }
+            #endif
+    }
+
+    /// The system's own appearance, which the player's dark override does not reach.
+    static var currentSystemScheme: ColorScheme {
+        #if os(iOS)
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        return scene?.screen.traitCollection.userInterfaceStyle == .dark ? .dark : .light
+        #else
+        let name = UserDefaults.standard.string(forKey: "AppleInterfaceStyle")
+        return name?.lowercased() == "dark" ? .dark : .light
+        #endif
+    }
+}
+
 enum DownloadNotice {
     /// Also shown on the custom sources settings page.
     static var text: String {
-        String(localized: "Coda 不内置、不提供也不推荐任何音源，下载的音频只来自你自行导入的自定义音源。歌曲版权归权利人所有，下载内容仅供个人学习和欣赏，请勿传播；音源的合法性由你自行负责。")
+        String(localized: "歌曲版权归权利人所有，下载内容仅供个人学习和欣赏，请勿传播。")
     }
 }

@@ -70,6 +70,6 @@ iOS 使用系统文字样式响应 Dynamic Type；时间和数字列在角色上
 
 已接入：共享歌曲行与加载骨架、卡片/网格/栏目、详情头部与操作按钮、首页/推荐/精选/搜索、个人资料与收藏、下载/云盘/最近播放、登录、设置/存储/同步、自定义队列与评论、收藏到歌单内容，以及播放器普通控件组与元信息。
 
-保留迁移前已有的收藏到歌单共享内容修改。提取工具与最新逐项清单位于 `docs/ui-layout-audit/`；`docs/archive/ui-spacing-typography-audit.md` 的人工表格保留为迁移前基线。
+保留迁移前已有的收藏到歌单共享内容修改。提取工具与最新逐项清单位于 `docs/archive/ui-layout-audit/`；`docs/archive/ui-spacing-typography-audit.md` 的人工表格保留为迁移前基线。
 
 本次运行桌面 Swift 测试：ContentLayoutTests、SceneViewportSizeTests、NavigationDestinationTests、PlaylistArtworkTests，共 13 项通过。包含长卡片标题是否超出栏目高度、窄内容栏错误说明是否正常换行的实际 SwiftUI 布局检查。Mac 与 iOS 设备构建均通过；安装情况见本次交付说明。没有运行真机自动化或启动真机应用。

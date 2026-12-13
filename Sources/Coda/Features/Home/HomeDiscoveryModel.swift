@@ -10,7 +10,7 @@ final class HomeDiscoveryModel: ObservableObject {
     @Published private(set) var contents: [Slot: Content] = [:]
     @Published private(set) var failedSlots: Set<Slot> = []
     @Published private(set) var isLoading = false
-    @Published private(set) var loadingSlots = Set(Slot.allCases)
+    @Published private(set) var loadingSlots = Set(MusicProvider.allCases.flatMap(\.homeDiscoverySlots))
     private var authentication: String?
     private var request: UUID?
     private var fetchedAt: Date?
@@ -19,16 +19,16 @@ final class HomeDiscoveryModel: ObservableObject {
     private let availableSlots: () -> [Slot]
     private let fetchSongs: (Int) async throws -> [Track]
 
-    init(fetchHome: @escaping (Bool) async throws -> [Slot: Content] = { try await NeteaseAPI.homeDiscovery(refresh: $0) },
+    init(fetchHome: @escaping (Bool) async throws -> [Slot: Content] = { try await MusicLibrary.homeDiscovery(refresh: $0) },
          fetchPlaylists: @escaping (Bool) async throws -> [PlaylistSummary] = { loggedIn in
-             async let general = NeteaseAPI.personalizedPlaylists(limit: 30)
-             let daily = loggedIn ? try? await NeteaseAPI.recommendResource() : nil
+             async let general = MusicLibrary.personalizedPlaylists(limit: 30)
+             let daily = loggedIn ? try? await MusicLibrary.recommendResource() : nil
              let common = try? await general
              guard daily != nil || common != nil else { throw URLError(.cannotLoadFromNetwork) }
              var seen = Set<Int>()
              return ((daily ?? []) + (common ?? [])).filter { seen.insert($0.id).inserted }
          },
-         fetchSongs: @escaping (Int) async throws -> [Track] = { try await NeteaseAPI.homeTopSongs(areaID: $0) },
+         fetchSongs: @escaping (Int) async throws -> [Track] = { try await MusicLibrary.homeTopSongs(areaID: $0) },
          availableSlots: @escaping () -> [Slot] = { MusicProviderContext.shared.current.homeDiscoverySlots }) {
         self.fetchHome = fetchHome
         self.fetchPlaylists = fetchPlaylists
@@ -65,6 +65,7 @@ final class HomeDiscoveryModel: ObservableObject {
                 loadingSlots.remove(slot)
             }
         }
+        let provider = MusicProviderContext.shared.current
         await withTaskGroup(of: (Slot, Content?).self) { group in
             for slot in slots where server[slot] == nil {
                 group.addTask {
@@ -73,10 +74,13 @@ final class HomeDiscoveryModel: ObservableObject {
                     case .playlists: content = await self.fallbackPlaylists(needed: true, loggedIn: loggedIn)
                     case .trending: content = await self.fallbackSongs(needed: true)
                     case .regional: content = await self.fallbackRegional(needed: true)
-                    case .newSongs, .radios, .forYou, .hiddenGems: content = nil
-                    // Bodian lists its modules per account; a module it left out is simply absent.
-                    case .personalPlaylists, .treasurePlaylists, .themePlaylists: content = .playlists([])
-                    case .encounterSongs, .similarSongs: content = .songs([])
+                    default:
+                        // A platform that lists its blocks per account left this one out: it is empty.
+                        if let block = provider.homeFeedBlock(slot), block.isOptional {
+                            content = block.layout == .songs ? .songs([]) : .playlists([])
+                        } else {
+                            content = nil
+                        }
                     }
                     return (slot, content)
                 }

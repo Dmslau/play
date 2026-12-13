@@ -1,5 +1,7 @@
 # QQ Music protocol references
 
+> 2026-12-10 起，应用不再内置音乐平台。QQ 音乐的 Swift 实现已移除，改写为 `coda-plugins` 仓库的 `qq` 插件。以下为历史版本的记录。
+
 The original Swift implementations of playlist creation/subscription, artist
 follow lists and artist/album RPCs were checked against these public protocol
 implementations:

@@ -4,9 +4,8 @@
 
 `RoutePickerButton` 原本在两个平台都用 `AVRoutePickerView`。这个视图路由的是
 **AVFoundation 的播放对象**（`AVPlayer` / `AVSampleBufferAudioRenderer`）。
-双 deck 引擎（`PlaybackEngine`，`AVAudioEngine` 图）落地之后，进程里已经没有
-AVPlayer 了 —— 于是 macOS 上点开这个按钮、选中 AirPlay 音箱，什么也不会发生。
-用户的判断（"现在似乎是完全不 work 的"）是准确的。
+双轨引擎（`AudioPlaybackEngine`，两条基于 `AVAudioEngine` 的 `AudioPlaybackDeck`）落地之后，进程里已经没有
+AVPlayer 了 —— 于是当时在 macOS 上点开这个按钮、选中 AirPlay 音箱，什么也不会发生。
 
 iOS 不同：那里的路由是 `AVAudioSession` 的事，而 `AVAudioEngine` 正是通过
 session 渲染的，所以系统 picker 仍然有效 —— iOS 保留原实现。
@@ -20,9 +19,8 @@ CoreAudio 设备层：
 - 系统暴露出来的 AirPlay 接收端在这个列表里就是一台普通设备，
   `kAudioDevicePropertyTransportType` 为 `kAudioDeviceTransportTypeAirPlay`
   （'airp'），在选择器里单独归入最后的 “AirPlay” 分组。
-- 选中后把引擎输出单元指过去：`engine.outputNode.auAudioUnit.setDeviceID(_:)`
-  （即 `kAudioOutputUnitProperty_CurrentDevice` 的类型化形式），
-  见 `PlaybackEngine.setOutputDevice(_:)`。
+- 选中后由 `AudioPlaybackEngine.setOutputDevice(_:)` 把每条轨的输出单元
+  （`kAudioUnitSubType_HALOutput`）都指过去。
 
 **这里不做 AirPlay 发现。** CoreAudio 只在 macOS 自己把接收端具体化之后
 （用户在"声音"设置 / 控制中心里选过，或系统另行暴露）才发布这台设备。
@@ -54,11 +52,8 @@ CoreAudio 设备层：
 
 ## 切换设备时发生了什么
 
-输出设备只能在输出单元停止时更换，而更换会像硬件变化一样清空每个 player
-node 的调度。因此复用同一条恢复路径：`handleConfigurationChange()`
-重建三条链、重装 `mainMixerNode` 上的采样 tap（AudioSpectrum）、
-把每个 deck 从缓存位置重新排程。切换同样跑在引擎的串行 `queue` 上，与它自己
-触发的 `AVAudioEngineConfigurationChange` 天然串行化，两条路径互不阻塞。
+`AudioPlayer.setOutputDevice(_:)` 在启动输出的同一个串行队列上，一次完成停止输出单元、
+更换设备、重新分配渲染资源并重启。两条轨各自执行，AutoMix 过渡中切换也适用。
 
 设备消失（AirPlay 音箱中途走远）时回落到系统默认并弹 toast，而不是留在一台
 死设备上变成静音。选择以 UID 持久化（`settings.outputDeviceUID`），
@@ -71,7 +66,7 @@ AirPlay 设备有很大的输出缓冲（典型 ~2 秒）。播放位置的计�
 
 - 过渡点在**流里**的位置仍然正确，衔接本身不会错位、不会双响；
 - 但听众听到的整体被延后，**用户感知到的 seam 时刻会偏移一个 AirPlay 延迟**；
-- 调试面板的倒计时会"提前"归零 —— 它报的是流的时刻，不是空气里的时刻。
+- 进度显示报的是流的时刻，不是空气里的时刻。
 
 v1 不做补偿：补偿需要把输出延迟接进位置数学，而这个延迟随设备与网络变化，
 估错会让本地播放也一起错位。先记录，不猜。

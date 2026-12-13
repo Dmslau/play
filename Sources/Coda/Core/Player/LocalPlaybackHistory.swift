@@ -41,7 +41,7 @@ final class LocalPlaybackHistory: ObservableObject {
         let task = Task { [file] in
             let saved = await Task.detached(priority: .userInitiated) { Self.read(file) }.value
             guard let saved else { return }
-            saved.forEach { PlatformMusicAPI.shared.restore($0.song) }
+            saved.forEach { PlatformCatalogStore.shared.restore($0.song) }
             var result = saved
             for operation in pending {
                 switch operation {
@@ -117,35 +117,72 @@ final class LocalPlaybackHistory: ObservableObject {
 }
 
 /// Adds a song to the local history once the engine has played audible audio,
-/// whichever platform, account or source it came from.
+/// whichever platform, account or source it came from, and logs how long each
+/// play was heard for the listening report.
 @MainActor
 final class LocalHistoryRecorder {
+    /// Listening logged while a song plays, so a killed app loses little.
+    static let logInterval: TimeInterval = 30
+
     private let history: LocalPlaybackHistory
+    private let log: ListeningLog
     private let clock: () -> TimeInterval
+    private let now: () -> Date
     private var track: Track?
     private var listening = PlaybackListeningAccumulator()
     private var recorded = false
+    private var event: ListeningEvent?
+    private var loggedSeconds: TimeInterval = 0
 
-    init(history: LocalPlaybackHistory? = nil, clock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
+    init(history: LocalPlaybackHistory? = nil, log: ListeningLog? = nil,
+         clock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+         now: @escaping () -> Date = { .now }) {
         self.history = history ?? .shared
+        self.log = log ?? .shared
         self.clock = clock
+        self.now = now
     }
 
     func begin(_ track: Track) {
         guard self.track?.id != track.id else { return }
+        finish()
         self.track = track
         listening = PlaybackListeningAccumulator()
         recorded = false
+        event = nil
+        loggedSeconds = 0
     }
 
     func sample(position: TimeInterval, advancing: Bool) {
-        guard let track, !recorded else { return }
+        guard let track else { return }
         listening.sample(position: position, advancing: advancing, uptime: clock())
         guard listening.seconds >= 0.25 else { return }
-        recorded = true
-        history.record(track)
+        if event == nil {
+            event = ListeningEvent(id: UUID(), trackID: track.id, startedAt: now(), seconds: 0, duration: track.duration)
+        }
+        if !recorded {
+            recorded = true
+            history.record(track)
+        }
+        if listening.seconds - loggedSeconds >= Self.logInterval { logListening() }
     }
 
     func discontinuity() { listening.discontinuity() }
-    func finish() { track = nil }
+
+    /// Saves the listening so far without ending the play, before the app may be suspended.
+    func checkpoint() { logListening() }
+
+    func finish() {
+        logListening()
+        track = nil
+        event = nil
+    }
+
+    private func logListening() {
+        guard let track, var event, listening.seconds > loggedSeconds else { return }
+        event.seconds = listening.seconds
+        self.event = event
+        loggedSeconds = listening.seconds
+        log.record(event, track: track)
+    }
 }

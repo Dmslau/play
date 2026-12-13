@@ -1,4 +1,3 @@
-#if os(iOS) || CODA_STREAMING_TESTS
 //
 //  Created by Dimitrios Chatzieleftheriou on 27/05/2020.
 //  Copyright © 2020 Decimal. All rights reserved.
@@ -50,4 +49,3 @@ protocol AudioStreamSource: CoreAudioStreamSource {
     /// A `MetadataStreamSource` object that handles the metadata parsing
     var metadataStreamProcessor: MetadataStreamSource { get }
 }
-#endif

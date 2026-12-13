@@ -13,13 +13,7 @@ struct LibraryView: View {
     private var isPhone: Bool { phoneLayout.isEnabled }
 
     var body: some View {
-        Group {
-            if isPhone {
-                phonePage
-            } else {
-                tabletPage
-            }
-        }
+        libraryPage
         .textCase(nil)
         .appTabRootNavigationTitle(String(localized: "音乐库"))
         .panelRefresh(key: "ios-library:\(account.sessionRevision):\(account.libraryRevision):\(SidebarResources.playbackRevision)") { force in
@@ -28,19 +22,25 @@ struct LibraryView: View {
             await saved
         }
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    showSettings = true
-                } label: {
-                    Image(systemName: "gearshape")
+            if isPhone {
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        showSettings = true
+                    } label: {
+                        Image(systemName: "gearshape")
+                    }
+                    .accessibilityLabel("设置")
                 }
-                .accessibilityLabel("设置")
             }
         }
         .sheet(isPresented: $showSettings) {
             NavigationStack {
                 SettingsView()
                     .navigationTitle("设置")
+                    .navigationDestination(for: Destination.self) { destination in
+                        // Settings only links to its own pages; the rest goes through openDestination below.
+                        if case .settings(let page) = destination { SettingsPageView(page: page) }
+                    }
                     .toolbar {
                         ToolbarItem(placement: .confirmationAction) {
                             Button("完成") {
@@ -49,7 +49,7 @@ struct LibraryView: View {
                         }
                     }
             }
-            .environment(\.openDestination, { destination in
+            .modifier(SettingsDestinationRouting { destination in
                 showSettings = false
                 openDestination(destination)
             })
@@ -65,13 +65,14 @@ struct LibraryView: View {
         if account.provider.supports(.collectionArtists) { await account.refreshSublists(force: force) }
     }
 
-    private var phonePage: some View {
-        ProfileDetailPage() {
-            // Its own stack, so the title can lift it; same spacing as the page's.
+    private var libraryPage: some View {
+        let entries = LibraryAccountEntry.enabled
+        return ProfileDetailPage(artworkBackdropURL: isPhone ? nil : entries.first?.avatarURL,
+                                 usesArtworkBackdrop: !isPhone) {
+            // Its own stack, so the title can lift it on phone/compact; same spacing as the page's.
             VStack(alignment: .leading, spacing: Theme.Spacing.section) {
                 // The section spacing, then the account header's top padding.
                 AppTabRootTitleHeader(pageGapBelow: Theme.Spacing.section + Theme.Spacing.component)
-                if account.provider.supports(.accountSync) { SyncedLoginButtons() }
                 accountHeader
                     .padding(.horizontal, phoneLayout.contentInset)
                     .padding(.top, Theme.Spacing.component)
@@ -82,44 +83,16 @@ struct LibraryView: View {
         }
     }
 
-    private var tabletPage: some View {
-        List {
-            Section {
-                if account.provider.supports(.accountSync) { SyncedLoginButtons() }
-                accountHeader
-                    .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 16, trailing: 0))
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-            }
-
-            if !aggregate.providers.isEmpty {
-                Section {
-                    VStack(alignment: .leading, spacing: Theme.Spacing.section) { AggregateLibrarySections() }
-                        .listRowInsets(EdgeInsets())
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
-                }
-            }
-
-            Section {
-                PlayerClearanceSpacer()
-                    .listRowBackground(Color.clear)
-            }
-        }
-    }
-
     private var accountHeader: some View {
         LibraryAccountHeader(
             entries: LibraryAccountEntry.enabled,
-            loginProvider: account.provider,
             hasCloud: aggregate.hasCloud,
             onLogin: { showLogin = true },
             onCloud: { openPhoneShortcut(.cloud) },
             onRecents: { openPhoneShortcut(.recents, requiresLogin: false) },
-            onDownloads: { openPhoneShortcut(.downloaded, requiresLogin: false) }
-        ) {
-            profileMoreActions
-        }
+            onDownloads: { openPhoneShortcut(.downloaded, requiresLogin: false) },
+            extras: profileExtras
+        )
     }
 
     private func openPhoneShortcut(_ destination: Destination, requiresLogin: Bool = true) {
@@ -130,17 +103,37 @@ struct LibraryView: View {
         }
     }
 
-    @ViewBuilder
-    private var profileMoreActions: some View {
+    private var profileExtras: [LibraryShortcut] {
+        var extras: [LibraryShortcut] = []
         if !aggregate.providers.isEmpty {
-            Button { openPhoneShortcut(.collections, requiresLogin: false) } label: {
-                Label("我的收藏", systemImage: "star")
-            }
+            extras.append(LibraryShortcut(title: String(localized: "我的收藏"), icon: "star") {
+                openPhoneShortcut(.collections, requiresLogin: false)
+            })
         }
         if account.provider.supports(.playRanking), isPhone {
-            Button { openPhoneShortcut(.playRanking) } label: {
-                Label("播放排行", systemImage: "chart.bar")
-            }
+            extras.append(LibraryShortcut(title: String(localized: "播放排行"), icon: "chart.bar") {
+                openPhoneShortcut(.playRanking)
+            })
         }
+        extras.append(LibraryShortcut(title: String(localized: "听歌报告"), icon: "chart.pie") {
+            openPhoneShortcut(.listeningReport, requiresLogin: false)
+        })
+        return extras
+    }
+}
+
+/// Hands the settings sheet a navigation action that stays equal across body
+/// passes. The router is held here, not as `LibraryView`'s own `@State`:
+/// `LibraryView` is a tab root rebuilt on every window body pass, and a fresh
+/// reference-typed initial value made each copy differ from the last. The
+/// iOS 26 TabView then reconfigured itself on every pass, swapping in a new,
+/// still empty mini player accessory, so opening the player found no zoom
+/// source and grew it out of the middle of the screen.
+private struct SettingsDestinationRouting: ViewModifier {
+    let handler: (Destination) -> Void
+    @State private var router = DestinationRouter()
+
+    func body(content: Content) -> some View {
+        content.environment(\.openDestination, router.action(handler))
     }
 }

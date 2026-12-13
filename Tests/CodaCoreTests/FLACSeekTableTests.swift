@@ -34,7 +34,7 @@ struct FLACSeekTableTests {
         buffer.frameLength = AVAudioFrameCount(frames)
         samples.withUnsafeBufferPointer { buffer.floatChannelData![0].update(from: $0.baseAddress!, count: frames) }
         try! file.write(from: buffer)
-        let plain = try! ProgressiveLoaderFLACTests.flacFixture(from: caf, name: "flac-seek-noise-plain")
+        let plain = try! flacFixture(from: caf, name: "flac-seek-noise-plain")
         let flac = Fixtures.dir.appendingPathComponent("flac-seek-noise.flac")
         try! addSeekTable(to: Data(contentsOf: plain), everySeconds: 5).write(to: flac)
         return (flac, samples)
@@ -74,67 +74,6 @@ struct FLACSeekTableTests {
         abandoned.abandon()
         abandoned.append(data)
         #expect(abandoned.table == nil)
-    }
-
-    // MARK: Streaming seek (macOS ProgressiveLoader)
-
-    /// The seek requests bytes from the table's frame before the target (not
-    /// byte 0) and decodes exactly the samples that follow the target.
-    @Test func streamSeekStartsAtTheTableAndLandsOnTheExactSample() throws {
-        let payload = try Data(contentsOf: Self.fixture.flac)
-        let server = try TestHTTPServer(serving: payload, pauseAfterBytes: nil, pauseDuration: 0)  // the server serves one connection at a time
-        defer { server.stop() }
-        let partURL = Fixtures.dir.appendingPathComponent("flac-seek.part")
-        try? FileManager.default.removeItem(at: partURL)
-        let output = AVAudioFormat(standardFormatWithSampleRate: Self.sampleRate, channels: 2)!
-        let engineQueue = DispatchQueue(label: "flac-seek.engine")
-        let loader = ProgressiveLoader(remoteURL: server.url, formatHint: "flac",
-                                       partURL: partURL, output: output, queue: engineQueue)
-        final class Box: @unchecked Sendable {
-            var seeked = false
-            var afterSeek: [Float] = []
-        }
-        let box = Box()
-        let firstBuffer = DispatchSemaphore(value: 0)
-        let landed = DispatchSemaphore(value: 0)
-        loader.onBuffer = { [weak loader] buffer in
-            guard box.seeked else {
-                loader?.setDownloadSuspended(true)
-                firstBuffer.signal()
-                return
-            }
-            let channel = buffer.floatChannelData![0]
-            box.afterSeek += (0..<Int(buffer.frameLength)).map { channel[$0] }
-            if box.afterSeek.count >= 4096 {
-                loader?.setDownloadSuspended(true)
-                landed.signal()
-            }
-        }
-        loader.start()
-        defer { loader.cancel() }
-        #expect(firstBuffer.wait(timeout: .now() + 10) == .success)
-
-        let target = 25.0
-        let started = Date()
-        engineQueue.sync {
-            box.seeked = true
-            loader.seek(to: target)
-        }
-        #expect(landed.wait(timeout: .now() + 10) == .success)
-        let elapsed = Date().timeIntervalSince(started)
-        #expect(elapsed < 5, "seek took \(elapsed)s")
-        guard case .table(let table) = FLACSeekTable.parse(payload),
-              let point = table.point(atOrBefore: target) else { Issue.record("fixture has no table"); return }
-        #expect(loader.requestOffsetForTesting == table.byteOffset(of: point),
-                "the seek should request from the seek point, not byte 0")
-
-        engineQueue.sync {}
-        let start = Int(target * Self.sampleRate)
-        let expected = Array(Self.fixture.reference[start..<(start + 2048)])
-        let actual = Array(box.afterSeek.prefix(2048))
-        let worst = zip(expected, actual).map { abs($0 - $1) }.max() ?? 1
-        #expect(actual.count == 2048)
-        #expect(worst < 1e-4, "post-seek audio differs from the source by \(worst)")
     }
 
     // MARK: Fixture helper

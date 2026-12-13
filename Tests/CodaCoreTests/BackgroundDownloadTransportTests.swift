@@ -25,4 +25,24 @@ struct BackgroundDownloadTransportTests {
         }
         #expect(received == token && domain == NSURLErrorDomain && code == NSURLErrorBadServerResponse && data == nil)
     }
+
+    /// A re-signed build may only read the daemon's file; a refused move
+    /// (Cocoa 513) must still deliver the bytes.
+    @Test func refusedMoveFallsBackToCopy() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let locked = root.appendingPathComponent("daemon")
+        try FileManager.default.createDirectory(at: locked, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked.path)
+            try? FileManager.default.removeItem(at: root)
+        }
+        let source = locked.appendingPathComponent("CFNetworkDownload.tmp")
+        let bytes = Data((0..<(3 << 20)).map { UInt8($0 & 0xff) })
+        try bytes.write(to: source)
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: locked.path)
+        let destination = root.appendingPathComponent("token.audio")
+        #expect(throws: (any Error).self) { try FileManager.default.moveItem(at: source, to: destination) }
+        try DownloadSessionDelegate.receive(source, to: destination)
+        #expect(try Data(contentsOf: destination) == bytes)
+    }
 }

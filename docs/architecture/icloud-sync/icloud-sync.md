@@ -4,14 +4,16 @@
 
 ![Components and boundaries](architecture.svg)
 
+The rendered diagrams predate `CollectionSync`: where they show `LoginSync`, read the accounts and plugins domains described below.
+
 *([architecture.puml](architecture.puml))*
 
 | Context | Component | Responsibilities |
 |:--------|:----------|:-----------------|
-| **UI and lifecycle** | `SyncSettingsSection`<br>`PlaybackHandoff`<br>`SyncedLoginButtons`<br>`PlaybackLifecycle` | Settings toggles, folder authorization, the continue-playback entry point and account import; observes app launch, foreground/background transitions and termination. |
-| **Coordination** | [`SyncService`](../../../Sources/Coda/Core/Sync/SyncService.swift) | Service facade and main coordinator. Owns the `connectionID` generation, merges pending domain work, runs the single execution loop `syncTask` and the periodic refresh `periodicRefreshTask`, and publishes UI state (`sessions`, `logins`, `errorMessage`). |
+| **UI and lifecycle** | `SyncSettingsSection`<br>`PlaybackHandoff`<br>`PlaybackLifecycle` | Settings toggle, manual upload and sync, folder authorization, confirmation of synced plugins, the continue-playback entry point; observes app launch, foreground/background transitions and termination. |
+| **Coordination** | [`SyncService`](../../../Sources/Coda/Core/Sync/SyncService.swift) | Service facade and main coordinator. Owns the `connectionID` generation, merges pending domain work, runs the single execution loop `syncTask` and the periodic refresh `periodicRefreshTask`, and publishes UI state (`sessions`, `manualActivity`, `lastSyncedAt`, `errorMessage`). |
 | **Logical clock** | [`SyncRevisionClock`](../../../Sources/Coda/Core/Sync/SyncRevisionClock.swift) | Maintains the monotonically increasing `counter`, hands out `SyncRevision(counter, deviceID)`, and provides the ordering for per-field LWW in preferences. |
-| **Domains** | [`PreferencesSync`](../../../Sources/Coda/Core/Sync/PreferencesSync.swift)<br>[`LoginSync`](../../../Sources/Coda/Core/Sync/LoginSync.swift) | **Preferences**: per-field LWW merge; captures local edits and suppresses echoes with `lastObservedValues`.<br>**Login**: publishes this device's sign-in offer while it is signed in and withdraws it with a tombstone; collects other devices' offers. |
+| **Domains** | [`PreferencesSync`](../../../Sources/Coda/Core/Sync/PreferencesSync.swift)<br>[`CollectionSync`](../../../Sources/Coda/Core/Sync/CollectionSync.swift) | **Preferences**: per-field LWW merge; captures local edits and suppresses echoes with `lastObservedValues`.<br>**Accounts and plugins**: one engine for both lists; per-item LWW merge with tombstones. `SyncSource` connects it to `MusicAccountManager` and `PluginManager`. |
 | **Repository** | [`SyncRepository`](../../../Sources/Coda/Core/Sync/SyncRepository.swift)<br>[`PlaybackSyncStore`](../../../Sources/Coda/Core/Sync/PlaybackSyncStore.swift) | **Repository actor**: owns the `scopedURL` lifecycle, coordinates reads and writes with `NSFileCoordinator`, caches decoded records by file stamp, and cleans up `NSFileVersion` conflict versions.<br>**Playback store (struct)**: runs inside the repository's isolation; reuses queue snapshots and removes orphaned queues after 7 days. |
 | **Local engine** | [`PlaybackStateStorage`](../../../Sources/Coda/Core/Sync/PlaybackStateStorage.swift) | Its own serial queue; batches writes of the local `player-state.json` in a 150 ms debounce window and flushes synchronously on termination. |
 | **Folder observation** | `SyncDirectoryPresenter` | An `NSFilePresenter` on the sync root that turns path events into refresh requests for the matching domains. |
@@ -60,7 +62,9 @@ Coda/
     ├── <Device-UUID-A>/                                # Device A's namespace
     │   ├── playback.json                               # Lightweight checkpoint (current track, progress, cursor, queueRevision)
     │   ├── preferences.json                            # Preferences (with per-field revisions)
-    │   ├── login.json                                  # Sign-in offer (account ID, nickname, cookies; nil = withdrawn)
+    │   ├── accounts.json                               # Saved accounts of every platform (per-item revisions, nil = signed out)
+    │   ├── plugins.json                                # Plugins and plugin indexes (per-item revisions, nil = uninstalled)
+    │   ├── Packages/<sha256>.json                      # Plugin files by digest, for the packages plugins.json names
     │   └── Queues/                                     # Immutable queue snapshots
     │       ├── <Queue-Revision-UUID-1>.json            # Full queue snapshot (deduplicated tracks, shuffle order, ...)
     │       └── <Queue-Revision-UUID-2>.json
@@ -72,9 +76,10 @@ Coda/
 
 ```text
 Local Keychain                   Local UserDefaults
-├── deviceID                     ├── toggles, security-scoped bookmark, iCloud identity token
-└── login key (not synced)       ├── sync.counter (clock counter)
-                                 └── sync.preferences (merged fields + observed-value projection)
+├── deviceID                     ├── toggles (per domain too), security-scoped bookmark, iCloud identity token
+└── saved accounts               ├── sync.counter (clock counter)
+                                 ├── sync.preferences (merged fields + observed-value projection)
+                                 └── sync.collection.* (item digests, revisions, pending removals; no credentials)
 Local playback restore
 └── player-state.json
 
@@ -102,13 +107,13 @@ Sync folder (iCloud Drive / user-authorized folder)
   `connect(to:)` connects to a folder the user picked. `repository.json` is validated before connecting, and a security-scoped bookmark is saved after a picked folder or a restored bookmark succeeds.
 - **Connected**: holds a validated folder connection, registers for folder notifications and runs an immediate first sync; a 20 s periodic refresh runs while the app is in the foreground or still playing.
 - **Unavailable**: a `SyncError.unavailable` caught during sync or I/O trips a silent circuit breaker: `scopedURL` is released, the observer removed and remote state cleared; settings are kept and a "Reconnect" button is shown.
-- **Disabled**: the user turned sync off; all tasks and resources are released. Cloud files are not deleted and no account is signed out remotely.
+- **Disabled**: the user turned sync off; all tasks and resources are released. Cloud files are not deleted, and no other device signs out or uninstalls anything.
 
 ### Authorization rules
 
 - **Single owner**: picking a folder (`connect`) and restoring a bookmark (`restore`) each call `startAccessingSecurityScopedResource()` once; when it returns true the repository's `scopedURL` owns the grant until disconnect or failure.
 - **No accidental re-creation**: if a restored bookmark points to a folder that no longer exists, `SyncError.unavailable` is returned and the folder is not re-created with `createDirectory`.
-- **Silent circuit breaker**: on `SyncError.unavailable` during sync, the connection is dropped, the observer removed and the continue and shared-account lists cleared; the error stays in Settings rather than showing a global alert.
+- **Silent circuit breaker**: on `SyncError.unavailable` during sync, the connection is dropped, the observer removed and the continue list cleared; the error stays in Settings rather than showing a global alert.
 - **Switching off**: `disable()` only stops local sync and timers. It does not delete files in the cloud or sign anyone out remotely.
 
 ---
@@ -144,9 +149,12 @@ Sync folder (iCloud Drive / user-authorized folder)
 | **Playback state change** (track / queue / shuffle / FM) | None | Playback | 600 ms coalescing | Discrete state changes are debounced and batched. |
 | **Play / pause** | None | Playback | Update periodic task + 600 ms publish | Pausing in the background stops the periodic task. |
 | **Preference edit** | None | Preferences | 600 ms coalescing | The edited field gets a new counter and is committed. |
-| **Account profile / authentication change** | None | Login, playback | 600 ms coalescing | Signing out publishes the login tombstone. |
+| **Account profile / authentication change** | None | Playback | 600 ms coalescing | Playback belongs to the signed-in account. |
+| **Saved accounts change, sign-out** | None | Accounts | 600 ms coalescing | Signing out publishes a tombstone. |
+| **Plugin installed, switched, uninstalled** | None | Plugins | 600 ms coalescing | Also plugin indexes. |
+| **Upload Now** | None | All domains, unchanged ones too | Immediate, awaited | Rewrites only this device's own records and packages. |
+| **Sync Now** | All domains | All domains | Immediate, awaited | Also retries items refused before. |
 | **Folder change notification** | Affected domains | None explicitly | 600 ms coalescing | Only handled on an active connection; a domain may write back as a result. |
-| **Login import succeeded** | Login | Login, playback | Serial, awaited | After verification, syncs with the folder and refreshes the library. |
 | **Tap on Continue** | The full queue the record references | None | Separate on-demand load | Loads only the target snapshot, not every queue, and hands it to the player. |
 
 ---
@@ -164,7 +172,7 @@ Sync folder (iCloud Drive / user-authorized folder)
     - Lightweight checkpoint (`playback.json`): account, current track, progress in seconds, current index and the `queueRevision` reference. Routine progress updates only write this file.
 - **On-demand continue**: refreshing the list reads only other devices' `playback.json`, never the full queues. The matching `queueRevision.json` is fetched only after the user taps Continue, and handed to the player after the account and cursor are checked.
 - **7-day orphan queue cleanup (GC)**: checked on the first write after a connection is activated and every 24 hours after that. Queues referenced by the current pointer or a conflict version, and queues modified within 7 days, are kept; unreferenced queues older than 7 days are deleted. Cleanup failures are logged and never block publishing.
-- **Account consistency**: playback is published only while the current NetEase account matches the session's account; otherwise nothing is published and a tombstone withdraws the old data.
+- **Account consistency**: playback is published only while the current account matches the session's account; otherwise nothing is published and a tombstone withdraws the old data.
 
 ---
 
@@ -181,17 +189,31 @@ Sync folder (iCloud Drive / user-authorized folder)
 
 ---
 
-### Login
+### Accounts and plugins
 
-![Login sync sequence](login.svg)
+Both are lists that `CollectionSync` keeps the same on every device.
 
-*([login.puml](login.puml))*
+- **Chosen per device**: "Sync Accounts" and "Sync Plugins" are local switches, on by default and shown before sync is turned on. Turning one off (`withdraw`) removes this device's live entries and packages from the folder, keeps its tombstones, and changes nothing on any device. Turning it on again is a first contact.
+- **Newest edit wins, item by item**: every entry carries the `SyncRevision` of its last edit, sign-outs and uninstalls (`value == nil`) included. Only a content change counts as an edit: an account's credentials, or a plugin's digest, approval and switches. Nicknames and avatars, which each device refreshes by itself, do not.
+- **Deletions are explicit**: a tombstone is published only after the user signed out or uninstalled (`recordRemoval`, kept in UserDefaults until published). An item that is merely missing, for example because the keychain could not be read, is restored from the folder.
+- **Bound to the device**: the saved state names the `deviceID` it belongs to. A backup restored to another device brings the state but not the keychain, so it is discarded instead of being read as "everything was deleted".
+- **First contact**: an item this device already had is never removed by an older tombstone. For plugins the newer version is kept; otherwise the synced copy wins.
+- **No echo**: after applying an entry, the resulting local digest is recorded under the remote revision, so it is not published as a new edit.
+- **Partial reads**: a damaged file of one device is logged and skipped. A file still downloading (on iOS 16 a `.name.icloud` placeholder) postpones the domain, because it may hold newer edits.
 
-- **Trust boundary**: login is part of iCloud sync, with no separate toggle or passphrase. The sync folder lives in the user's own iCloud Drive, which only their Apple Account can read, so cookies are stored there as-is. Offers written by older builds that sealed cookies with a sync passphrase decode without cookies and are ignored; a leftover `login-key.json` is no longer read.
-- **Publishing**: every connected device that is signed in publishes its offer; signing out withdraws it.
-- **Independent verification**: after the user chooses another device's account, the session is verified online through a separate temporary `NeteaseClient`; it is saved and applied, and the library refreshed, only after verification succeeds.
-- **Sign-out**: the NetEase server session is revoked by default. It is kept only while sync is on and **another device** still offers the same account, so a device still using the session is not signed out; the last device to sign out revokes it. This device's offer is withdrawn with a tombstone; if sync is unavailable, the withdrawal happens after reconnecting.
-- **Damaged files**: a damaged `login.json` from one device is logged and skipped, and does not hide other devices' offers.
+**Accounts**
+
+- **Trust boundary**: there is no passphrase. The sync folder lives in the user's own iCloud Drive, and credentials of every platform are stored there as-is. Whoever can read the folder can use these logins.
+- **Arrival**: a received account is saved and used at once unless its platform already uses another account here. Its plugin may arrive later. The first platform with an account becomes the base one, and the login is checked in the background.
+- **Renewal**: credentials renewed on one device replace the older ones on the others without reloading the account (`adoptRenewedSession`).
+- **Sign-out**: signing out ends the server session and signs the other devices out. They only clear their local session.
+- **Retired file**: `login.json` (NetEase only) is no longer read; a device deletes its own on connecting.
+
+**Plugins**
+
+- **Packages**: each device keeps the packages its own `plugins.json` names and removes the rest. Received files must hash to the recorded digest and pass the checks of a normal installation, the pinned author key included.
+- **Confirmation**: the first plugins from another device are installed but wait for one confirmation in Settings (`approveSyncedPlugins`). After it, whatever the user enables on another device is enabled here too.
+- **Not synced**: a plugin's own storage, cookies and keychain slots (they hold device identities), the hand-over of old platform data, and development plugins.
 
 ---
 
@@ -211,18 +233,18 @@ Sync folder (iCloud Drive / user-authorized folder)
 
 ### State ownership
 
-- **`SyncService`**: `enabled` (the user's toggle), `connected` (current connection state), `connectionID` (connection generation), `pendingSyncRequest` (pending work), `coalescingTask` / `syncTask` / `periodicRefreshTask` (task handles), and `sessions` / `logins` / `errorMessage` (published to the UI).
+- **`SyncService`**: `enabled` (the user's toggle), `connected` (current connection state), `connectionID` (connection generation), `pendingSyncRequest` (pending work), `coalescingTask` / `syncTask` / `periodicRefreshTask` (task handles), and `sessions` / `manualActivity` / `lastSyncedAt` / `directoryName` / `errorMessage` (published to the UI).
 - **`PreferencesSync`**: `mergedPreferences` (merged settings), `lastObservedValues` (echo-suppression baseline), `lastPublishedPreferences` (this connection's publication baseline), `needsInitialRead` (first-read flag for a new connection).
-- **`LoginSync`**: `cachedLoginRecords` (per-device account cache), `hasPublishedLogin` (withdrawal responsibility), `keyFile` / `key` (the folder's key description and this device's unlocked key).
+- **`CollectionSync`**: `state` (known digests and revisions, pending removals, owning device), `published` (this device's record), `rejected` (revisions refused on this connection), `needsInitialRead`.
 - **`SyncRevisionClock`**: `counter` (in-memory counter), `lastPersistedCounter` (persisted counter).
 - **`PlaybackSyncStore`**: `publishedQueues` (known queue cache), `selectedQueue` (on-demand queue path), `lastQueueCleanup` (time of the last GC).
 - **`SyncRepository`**: `scopedURL` (authorization grant), `decodedFiles` (stamp decode cache), `conflicts` (conflict versions awaiting cleanup).
 
 ### Known limitations
 
-1. **Per-device error isolation**: only the login domain isolates a damaged file per device. In the playback and preferences domains, one device's damaged file still fails that domain's whole read and postpones it to a retry.
+1. **Per-device error isolation**: only the accounts and plugins domains isolate a damaged file per device. In the playback and preferences domains, one device's damaged file still fails that domain's whole read and postpones it to a retry.
 2. **Write commit point is coupled to cleanup**: after the atomic write succeeds, the stamp metadata lookup and conflict cleanup are still on the throwing path; if cleanup throws, the caller still sees an error.
-3. **Serial login import**: after the credentials are verified and written, the import still waits for the folder sync and the library refresh before returning; it is not fully decoupled into background work.
+3. **Shared sessions**: devices use the same platform session. A platform that binds a session to one device, or ends the old one on renewal, may sign a device out until the next sync.
 4. **Continue has no remote control**: continuing only takes over the queue and progress locally. It does not tell the source device to pause and does not extrapolate the remote device's live progress from wall-clock time.
 
 ---
@@ -233,7 +255,8 @@ Sync folder (iCloud Drive / user-authorized folder)
 |:--------|:------|:------------------|:---------------|
 | **Settings shows "Sync folder unavailable"** | The sync folder was deleted externally, or an external drive was removed | Catches `SyncError.unavailable`, disconnects, clears remote state and keeps the bookmark | Reconnect the drive, or tap "Reconnect" in Settings and pick the folder again. |
 | **Continue says "Waiting for iCloud download"** | The checkpoint has arrived but the queue snapshot it references has not downloaded yet | Blocks the continue, keeps local playback and asks the user to wait | Tap Continue again once the system has downloaded the file. |
-| **A remote device cannot continue after switching accounts** | The two devices are signed in to different NetEase accounts | The continue list is filtered by the current account; mismatched records are hidden | Sign both devices in to the same NetEase account. |
+| **Devices do not see each other** | They are connected to different folders: the release app uses `Coda`, development builds (`.dev`, `.dev2`) use `Coda Dev`. Builds before this was unified connected `.dev2` to `Coda` | Settings shows the connected folder's name | Tap "Change" and pick the same folder on every device. |
+| **A remote device cannot continue after switching accounts** | The two devices are signed in to different accounts | The continue list is filtered by the current account; mismatched records are hidden | Sign both devices in to the same account. |
 | **Old queue snapshots take up space** | A device was offline for a long time and never ran cleanup | Unreferenced queues older than 7 days are removed on the first write after reconnecting, or every 24 h | Stay connected and keep playing; the system reclaims them on schedule. |
 
 > [!TIP]

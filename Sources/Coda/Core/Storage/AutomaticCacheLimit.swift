@@ -39,7 +39,9 @@ extension SettingsManager {
             return known.megabytes
         }
         let used = (try? await AudioCache.shared.usage().bytes) ?? 0
-        let megabytes = AutomaticCacheLimit.megabytes(freeBytes: AutomaticCacheLimit.freeBytes(), cacheBytes: used)
+        // A volume capacity query can block on the file system; keep it off the main actor.
+        let free = await Task.detached(priority: .utility) { AutomaticCacheLimit.freeBytes() }.value
+        let megabytes = AutomaticCacheLimit.megabytes(freeBytes: free, cacheBytes: used)
         Self.automaticLimit = (megabytes, Date())
         return megabytes
     }

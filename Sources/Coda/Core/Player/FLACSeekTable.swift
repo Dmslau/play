@@ -35,55 +35,59 @@ struct FLACSeekTable: Equatable, Sendable {
 
     /// Parses `data`, which must start at byte 0 of the file.
     static func parse(_ data: Data) -> ParseResult {
-        let bytes = [UInt8](data.prefix(maximumHeaderBytes))
-        var index = 0
-        // An ID3v2 tag may precede the stream marker.
-        if bytes.count >= 3, bytes[0] == 0x49, bytes[1] == 0x44, bytes[2] == 0x33 {
-            guard bytes.count >= 10 else { return .needMore }
-            let size = (Int(bytes[6] & 0x7f) << 21) | (Int(bytes[7] & 0x7f) << 14)
-                | (Int(bytes[8] & 0x7f) << 7) | Int(bytes[9] & 0x7f)
-            let footer = bytes[5] & 0x10 != 0 ? 10 : 0
-            index = 10 + size + footer
-        }
-        guard bytes.count >= index + 4 else {
-            return bytes.count >= maximumHeaderBytes ? .unavailable : .needMore
-        }
-        guard bytes[index] == 0x66, bytes[index + 1] == 0x4c,
-              bytes[index + 2] == 0x61, bytes[index + 3] == 0x43 else { return .unavailable }
-        index += 4
-        var sampleRate: Double?
-        var points: [Point]?
-        while true {
+        data.withUnsafeBytes { raw in
+            let count = min(raw.count, maximumHeaderBytes)
+            guard count > 0, let base = raw.bindMemory(to: UInt8.self).baseAddress else { return .needMore }
+            let bytes = UnsafeBufferPointer(start: base, count: count)
+            var index = 0
+            // An ID3v2 tag may precede the stream marker.
+            if bytes.count >= 3, bytes[0] == 0x49, bytes[1] == 0x44, bytes[2] == 0x33 {
+                guard bytes.count >= 10 else { return .needMore }
+                let size = (Int(bytes[6] & 0x7f) << 21) | (Int(bytes[7] & 0x7f) << 14)
+                    | (Int(bytes[8] & 0x7f) << 7) | Int(bytes[9] & 0x7f)
+                let footer = bytes[5] & 0x10 != 0 ? 10 : 0
+                index = 10 + size + footer
+            }
             guard bytes.count >= index + 4 else {
                 return bytes.count >= maximumHeaderBytes ? .unavailable : .needMore
             }
-            let header = bytes[index]
-            let isLast = header & 0x80 != 0
-            let type = header & 0x7f
-            let length = (Int(bytes[index + 1]) << 16) | (Int(bytes[index + 2]) << 8) | Int(bytes[index + 3])
-            let body = index + 4
-            guard type != 127 else { return .unavailable }
-            if type == 0 || type == 3 {
-                guard bytes.count >= body + length else {
+            guard bytes[index] == 0x66, bytes[index + 1] == 0x4c,
+                  bytes[index + 2] == 0x61, bytes[index + 3] == 0x43 else { return .unavailable }
+            index += 4
+            var sampleRate: Double?
+            var points: [Point]?
+            while true {
+                guard bytes.count >= index + 4 else {
                     return bytes.count >= maximumHeaderBytes ? .unavailable : .needMore
                 }
+                let header = bytes[index]
+                let isLast = header & 0x80 != 0
+                let type = header & 0x7f
+                let length = (Int(bytes[index + 1]) << 16) | (Int(bytes[index + 2]) << 8) | Int(bytes[index + 3])
+                let body = index + 4
+                guard type != 127 else { return .unavailable }
+                if type == 0 || type == 3 {
+                    guard bytes.count >= body + length else {
+                        return bytes.count >= maximumHeaderBytes ? .unavailable : .needMore
+                    }
+                }
+                if type == 0 {
+                    guard length >= 18 else { return .unavailable }
+                    let rate = (Int(bytes[body + 10]) << 12) | (Int(bytes[body + 11]) << 4) | Int(bytes[body + 12] >> 4)
+                    guard rate > 0 else { return .unavailable }
+                    sampleRate = Double(rate)
+                } else if type == 3 {
+                    points = seekPoints(bytes, from: body, length: length)
+                }
+                index = body + length
+                if isLast { break }
             }
-            if type == 0 {
-                guard length >= 18 else { return .unavailable }
-                let rate = (Int(bytes[body + 10]) << 12) | (Int(bytes[body + 11]) << 4) | Int(bytes[body + 12] >> 4)
-                guard rate > 0 else { return .unavailable }
-                sampleRate = Double(rate)
-            } else if type == 3 {
-                points = seekPoints(bytes, from: body, length: length)
-            }
-            index = body + length
-            if isLast { break }
+            guard let sampleRate, let points, !points.isEmpty else { return .unavailable }
+            return .table(FLACSeekTable(audioStart: index, sampleRate: sampleRate, points: points))
         }
-        guard let sampleRate, let points, !points.isEmpty else { return .unavailable }
-        return .table(FLACSeekTable(audioStart: index, sampleRate: sampleRate, points: points))
     }
 
-    private static func seekPoints(_ bytes: [UInt8], from start: Int, length: Int) -> [Point] {
+    private static func seekPoints(_ bytes: UnsafeBufferPointer<UInt8>, from start: Int, length: Int) -> [Point] {
         func integer(_ at: Int, _ count: Int) -> UInt64 {
             (0..<count).reduce(UInt64(0)) { ($0 << 8) | UInt64(bytes[at + $1]) }
         }

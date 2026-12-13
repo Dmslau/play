@@ -51,7 +51,7 @@ struct SidebarView: View {
             if aggregateMode.hasLibrary {
                 SidebarSection {
                     // Every platform's liked songs together; each list stays in its platform below.
-                    if aggregateMode.providers.contains(where: { $0 == .netease || aggregateMode.likedPlaylist(of: $0) != nil }) {
+                    if aggregateMode.providers.contains(where: { $0.descriptor.likedSongsAlwaysAvailable || aggregateMode.likedPlaylist(of: $0) != nil }) {
                         row(.likedSongs, title: "我喜欢的音乐", icon: "heart.fill")
                     }
                     row(.recents, title: "最近播放", icon: "clock.fill")
@@ -173,7 +173,7 @@ struct SidebarView: View {
                 Task {
                     do {
                         try await MusicProviderContext.scope(provider) {
-                            try await NeteaseAPI.createPlaylist(name: name, isPrivate: false)
+                            try await MusicLibrary.createPlaylist(name: name, isPrivate: false)
                         }
                         ToastCenter.shared.show(String(localized: "歌单已创建"))
                         // The current platform's lists live on the account; the others on the aggregate.
@@ -221,40 +221,13 @@ struct SidebarView: View {
     }
 
     private var accountSwitcher: some View {
-        ScrollView {
-            VStack(spacing: 10) {
-                // In the order set in account management; platforms without an
-                // account are browsed as a guest, and signing in lives in settings.
-                ForEach(AccountCardEntry.all) { entry in
-                    switch entry {
-                    case .account(let item):
-                        switcherRow(AccountCardIdentity(item), isOn: aggregateMode.isUsing(item)) { toggle(item) }
-                    case .guest(let provider):
-                        switcherRow(.guest(provider), isOn: aggregateMode.isUsingGuest(provider)) {
-                            aggregateMode.toggleGuest(provider)
-                        }
-                    }
-                }
-            }
-            .padding(12)
-        }
-        .frame(width: 300)
-        .frame(maxHeight: 460)
-        .fixedSize(horizontal: false, vertical: true)
-        .tint(Theme.accent)
-        .task { await accountManager.refreshMemberships() }
-        .modifier(PopoverOnCompact())
+        AccountSwitcherPopover()
     }
 
-    private func switcherRow(_ identity: AccountCardIdentity, isOn: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            SwitcherCard(identity: identity, isOn: isOn)
+    private func toggle(_ item: MusicAccount) {
+        Task {
+            do { try await aggregateMode.toggle(item) } catch { ToastCenter.shared.show(error.localizedDescription) }
         }
-        .buttonStyle(SwitcherCardButtonStyle())
-        .disabled(accountManager.isSwitching)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(identity.accessibilityText)
-        .accessibilityAddTraits(isOn ? [.isSelected] : [])
     }
 
     private var currentAccount: MusicAccount? {
@@ -265,12 +238,6 @@ struct SidebarView: View {
     private var platformCount: String {
         let count = aggregateMode.browsingProviders.count
         return count == 0 ? String(localized: "未启用平台") : String(localized: "\(count) 个平台")
-    }
-
-    private func toggle(_ item: MusicAccount) {
-        Task {
-            do { try await aggregateMode.toggle(item) } catch { ToastCenter.shared.show(error.localizedDescription) }
-        }
     }
 
     /// The app's icon and name, then how many platforms are enabled.
@@ -353,7 +320,7 @@ struct SidebarView: View {
         .contextMenu {
             Button("播放") {
                 Task {
-                    if let detail = try? await NeteaseAPI.playlistDetail(id: playlist.id) {
+                    if let detail = try? await MusicLibrary.playlistDetail(id: playlist.id) {
                         await playPlaylist(detail)
                     }
                 }
@@ -363,7 +330,7 @@ struct SidebarView: View {
                 Button("删除歌单", role: .destructive) {
                     Task {
                         do {
-                            try await NeteaseAPI.deletePlaylist(id: playlist.id)
+                            try await MusicLibrary.deletePlaylist(id: playlist.id)
                             if selection == .playlist(playlist.id) { selection = .home }
                             await account.refreshLibrary()
                         } catch { ToastCenter.shared.show("删除失败：\(error.localizedDescription)") }
@@ -373,7 +340,7 @@ struct SidebarView: View {
                 Button("取消收藏") {
                     Task {
                         do {
-                            try await NeteaseAPI.subscribePlaylist(id: playlist.id, subscribe: false)
+                            try await MusicLibrary.subscribePlaylist(id: playlist.id, subscribe: false)
                             await account.refreshLibrary()
                         } catch { ToastCenter.shared.show("取消收藏失败：\(error.localizedDescription)") }
                     }
@@ -382,11 +349,11 @@ struct SidebarView: View {
         }
     }
 
-    private func playPlaylist(_ detail: NeteaseAPI.PlaylistDetailResponse) async {
+    private func playPlaylist(_ detail: PlaylistDetailPage) async {
         var tracks = detail.playlist.tracks
         if tracks.count < detail.playlist.trackCount {
             let ids = detail.playlist.trackIds.map(\.id)
-            if let full = try? await NeteaseAPI.songDetails(ids: Array(ids.prefix(1000))) {
+            if let full = try? await MusicLibrary.songDetails(ids: Array(ids.prefix(1000))) {
                 tracks = full.songs
             }
         }
@@ -534,11 +501,12 @@ struct AccountDetailsView: View {
     @State private var displayedRecordsKey = ""
     @State private var statisticsRevision = 0
     @State private var week = true
-    @State private var qqRankPeriod = 2
+    /// The period of a platform with its own ranking periods (`PlatformRankingPeriods`).
+    @State private var rankPeriod = 2
     @State private var records: [PlayRecordItem] = []
     @State private var isLoadingRecords = false
     @State private var recordError: String?
-    @State private var detail: NeteaseAPI.UserDetailResponse?
+    @State private var detail: ProfileStatistics?
     @State private var detailFailed = false
 
     private let rankingOnly: Bool
@@ -571,13 +539,10 @@ struct AccountDetailsView: View {
                 #if os(iOS)
                 ProfileDetailPage(usesArtworkBackdrop: true) {
                     PlaylistDetailHero(artworkURL: nil, title: String(localized: "音乐库"),
-                                           subtitle: String(localized: "登录\(account.provider.name)"), avatarURL: nil,
+                                           subtitle: String(localized: "登录 Coda"), avatarURL: nil,
                                            metadataText: String(localized: "同步我喜欢的音乐、歌单与收藏"),
                                            circularArtwork: true, showsAvatar: false) {
                         profileActions
-                    }
-                    if account.provider.supports(.accountSync) {
-                        SyncedLoginButtons().padding(.horizontal, layout.contentInset)
                     }
                     PlayerClearanceSpacer()
                 }
@@ -589,10 +554,9 @@ struct AccountDetailsView: View {
                         Button("前往设置启用账号") { openDestination(.sidebar(.settings)) }
                             .buttonStyle(.borderedProminent)
                     } else {
-                        Button("登录\(account.provider.name)", action: openLogin)
+                        Button("登录 Coda", action: openLogin.callAsFunction)
                             .buttonStyle(.borderedProminent)
                     }
-                    if account.provider.supports(.accountSync) { SyncedLoginButtons() }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 #endif
@@ -608,7 +572,7 @@ struct AccountDetailsView: View {
             // Playback reports invalidate statistics even inside their normal cache lifetime.
             statisticsRevision += 1
         }
-        .panelRefresh(key: "account:\(week):\(qqRankPeriod):\(account.libraryRevision):\(statisticsRevision)") { force in
+        .panelRefresh(key: "account:\(week):\(rankPeriod):\(account.libraryRevision):\(statisticsRevision)") { force in
             if displayedAccount != MusicProviderContext.shared.authenticationKey {
                 displayedAccount = MusicProviderContext.shared.authenticationKey
                 detail = nil; records = []; detailFailed = false
@@ -628,20 +592,25 @@ struct AccountDetailsView: View {
     private var libraryHeader: some View {
         LibraryAccountHeader(
             entries: libraryEntries,
-            loginProvider: account.provider,
             hasCloud: aggregate.hasCloud,
-            onLogin: openLogin,
+            onLogin: openLogin.callAsFunction,
             onCloud: { openDestination(.cloud) },
             onRecents: { openDestination(.recents) },
-            onDownloads: { openDestination(.downloaded) }
-        ) {
-            if aggregate.providers.contains(where: { $0.supports(.collectionAlbums) || $0.supports(.collectionArtists) }) {
-                Button { openDestination(.collections) } label: { Label("我的收藏", systemImage: "star") }
-            }
-            if aggregate.providers.contains(where: { $0.supports(.playRanking) }) {
-                Button { openDestination(.playRanking) } label: { Label("播放排行", systemImage: "chart.bar") }
-            }
+            onDownloads: { openDestination(.downloaded) },
+            extras: libraryExtras
+        )
+    }
+
+    private var libraryExtras: [LibraryShortcut] {
+        var extras: [LibraryShortcut] = []
+        if aggregate.providers.contains(where: { $0.supports(.collectionAlbums) || $0.supports(.collectionArtists) }) {
+            extras.append(LibraryShortcut(title: String(localized: "我的收藏"), icon: "star") { openDestination(.collections) })
         }
+        if aggregate.providers.contains(where: { $0.supports(.playRanking) }) {
+            extras.append(LibraryShortcut(title: String(localized: "播放排行"), icon: "chart.bar") { openDestination(.playRanking) })
+        }
+        extras.append(LibraryShortcut(title: String(localized: "听歌报告"), icon: "chart.pie") { openDestination(.listeningReport) })
+        return extras
     }
 
     private var profileActions: some View {
@@ -673,6 +642,7 @@ struct AccountDetailsView: View {
                     }
                 }
                 Button { openDestination(.downloaded) } label: { Label("下载", systemImage: "arrow.down.circle") }
+                Button { openDestination(.listeningReport) } label: { Label("听歌报告", systemImage: "chart.pie") }
             } label: { PlaylistMoreLabel() }
             .accessibilityLabel("账户选项")
             .accessibilityIdentifier("accountMoreActions")
@@ -711,14 +681,18 @@ struct AccountDetailsView: View {
         }
     }
 
+    /// A platform's own ranking periods; a plugin platform without any has none.
+    private var ownRankingPeriods: (any PlatformRankingPeriods)? {
+        (account.provider.platform as? any PlatformRankingPeriods).flatMap { $0.rankingPeriods.isEmpty ? nil : $0 }
+    }
+
     @ViewBuilder
     private var rankingPeriodPicker: some View {
-        if account.provider == .qq {
-            Picker("排行时间", selection: $qqRankPeriod) {
-                Text("日").tag(1)
-                Text("周").tag(2)
-                Text("月").tag(3)
-                Text("年").tag(4)
+        if let ranking = ownRankingPeriods {
+            Picker("排行时间", selection: $rankPeriod) {
+                ForEach(ranking.rankingPeriods, id: \.value) { period in
+                    Text(period.title).tag(period.value)
+                }
             }
             .pickerStyle(.segmented)
             .frame(width: 180)
@@ -735,7 +709,7 @@ struct AccountDetailsView: View {
     /// Fades between periods and between the spinner and the loaded ranking.
     private var rankingSongs: some View {
         rankingSongsContent
-            .contentCrossfade(on: "\(week)|\(qqRankPeriod)|\(isLoadingRecords)|\(recordError != nil)|\(records.isEmpty)")
+            .contentCrossfade(on: "\(week)|\(rankPeriod)|\(isLoadingRecords)|\(recordError != nil)|\(records.isEmpty)")
     }
 
     @ViewBuilder
@@ -767,7 +741,7 @@ struct AccountDetailsView: View {
         var success = false
         defer { detailRefresh.finish(ticket, success: success) }
         do {
-            let fetched = try await NeteaseAPI.userDetail(uid: uid)
+            let fetched = try await MusicLibrary.profileStatistics(uid: uid)
             guard detailRefresh.accepts(ticket), account.authenticatedAccountID == uid else { return }
             detail = fetched
             detailFailed = false
@@ -790,7 +764,7 @@ struct AccountDetailsView: View {
             return
         }
         let requestedWeek = week
-        let period = qqRankPeriod
+        let period = rankPeriod
         let binding = MusicProviderContext.shared.authenticationKey
         let key = "\(binding ?? "guest"):\(uid):\(week):\(period)"
         guard let ticket = recordsRefresh.begin(key: "\(key):\(SidebarResources.playbackRevision):\(statisticsRevision)", lifetime: 300, force: force) else { return }
@@ -803,16 +777,125 @@ struct AccountDetailsView: View {
             recordsRefresh.finish(ticket, success: success)
         }
         do {
-            let fetched = try await (account.provider == .qq ? PlatformMusicAPI.shared.qqListeningRank(period: period)
-                : NeteaseAPI.playRecords(uid: uid, week: requestedWeek))
-            guard recordsRefresh.accepts(ticket), MusicProviderContext.shared.authenticationKey == binding, week == requestedWeek, qqRankPeriod == period else { return }
+            let ranking = ownRankingPeriods
+            let fetched = try await (ranking != nil ? ranking!.listeningRank(period: period)
+                : MusicLibrary.playRecords(uid: uid, week: requestedWeek))
+            guard recordsRefresh.accepts(ticket), MusicProviderContext.shared.authenticationKey == binding, week == requestedWeek, rankPeriod == period else { return }
             records = fetched
             success = true
             isLoadingRecords = false
         } catch {
-            guard recordsRefresh.accepts(ticket), MusicProviderContext.shared.authenticationKey == binding, week == requestedWeek, qqRankPeriod == period else { return }
+            guard recordsRefresh.accepts(ticket), MusicProviderContext.shared.authenticationKey == binding, week == requestedWeek, rankPeriod == period else { return }
             recordError = "听歌排行加载失败，请重试"
             isLoadingRecords = false
+        }
+    }
+}
+
+/// Shared account/platform toggle list presented from the floating switcher pill (or sidebar).
+struct AccountSwitcherPopover: View {
+    @ObservedObject private var accountManager = MusicAccountManager.shared
+    @ObservedObject private var aggregateMode = AggregateMode.shared
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 10) {
+                // In the order set in account management; platforms without an
+                // account are browsed as a guest, and signing in lives in settings.
+                ForEach(AccountCardEntry.all) { entry in
+                    switch entry {
+                    case .account(let item):
+                        switcherRow(AccountCardIdentity(item), isOn: aggregateMode.isUsing(item)) { toggle(item) }
+                    case .guest(let provider):
+                        switcherRow(.guest(provider), isOn: aggregateMode.isUsingGuest(provider)) {
+                            aggregateMode.toggleGuest(provider)
+                        }
+                    }
+                }
+            }
+            .padding(12)
+        }
+        .frame(width: 300)
+        .frame(maxHeight: 460)
+        .fixedSize(horizontal: false, vertical: true)
+        .tint(Theme.accent)
+        .task { await accountManager.refreshMemberships() }
+        .modifier(PopoverOnCompact())
+    }
+
+    private func switcherRow(_ identity: AccountCardIdentity, isOn: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            SwitcherCard(identity: identity, isOn: isOn)
+        }
+        .buttonStyle(SwitcherCardButtonStyle())
+        .disabled(accountManager.isSwitching)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(identity.accessibilityText)
+        .accessibilityAddTraits(isOn ? [.isSelected] : [])
+    }
+
+    private func toggle(_ item: MusicAccount) {
+        Task {
+            do { try await aggregateMode.toggle(item) } catch { ToastCenter.shared.show(error.localizedDescription) }
+        }
+    }
+}
+
+/// Compact floating glass capsule in the top-left of Mac/iPad wide windows for switching platforms.
+struct AccountSwitcherGlassPill: View {
+    @ObservedObject private var accountManager = MusicAccountManager.shared
+    @ObservedObject private var aggregateMode = AggregateMode.shared
+    @State private var showPopover = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var height: CGFloat { FloatingGlassCircleButton.defaultDiameter }
+
+    private var currentAccount: MusicAccount? {
+        guard let id = accountManager.currentID else { return nil }
+        return accountManager.accounts.first { $0.id == id }
+    }
+
+    private var platformCount: String {
+        let count = aggregateMode.browsingProviders.count
+        return count == 0 ? String(localized: "未启用平台") : String(localized: "\(count) 个平台")
+    }
+
+    var body: some View {
+        Button { showPopover = true } label: {
+            HStack(spacing: 8) {
+                AppIconImage(cornerRadius: 6)
+                    .frame(width: height - 14, height: height - 14)
+                    .accessibilityHidden(true)
+                Text(platformCount)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                if accountManager.isSwitching {
+                    ProgressView().controlSize(.mini).frame(width: 12, height: 12)
+                } else {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(showPopover ? 180 : 0))
+                        .animation(reduceMotion ? nil : AppAnimation.snappy, value: showPopover)
+                }
+            }
+            .padding(.leading, 8)
+            .padding(.trailing, 12)
+            .frame(height: height)
+            .modifier(FloatingGlassSurface(shape: Capsule(), interactive: true))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .blocksTouchPassThrough(in: Capsule())
+        .disabled(accountManager.isSwitching)
+        .accessibilityLabel("管理启用的账号")
+        .accessibilityValue(Text("Coda，\(platformCount)"))
+        .accessibilityIdentifier("sidebarPlatformMenu")
+        .popover(isPresented: $showPopover, arrowEdge: .bottom) { AccountSwitcherPopover() }
+        .task(id: "\(accountManager.currentID ?? "guest")|\(currentAccount?.credentials.hashValue ?? 0)") {
+            try? accountManager.rememberCurrent()
+            if let current = currentAccount { await accountManager.refreshStatus(of: current) }
         }
     }
 }

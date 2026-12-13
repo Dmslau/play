@@ -29,15 +29,30 @@ private struct MacInteractiveCardStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .scaleEffect(configuration.isPressed ? pressScale : (isHovering ? hoverScale : 1.0))
-            .shadow(
-                color: showShadow && isHovering ? .black.opacity(0.15) : .clear,
-                radius: isHovering ? 12 : 0,
-                x: 0,
-                y: isHovering ? 4 : 0
-            )
+            .modifier(MacCardHoverShadow(enabled: showShadow, active: isHovering))
             .animation(AppAnimation.spring, value: configuration.isPressed)
             .animation(AppAnimation.spring, value: isHovering)
             .scrollAwareHover { isHovering = $0 }
+    }
+}
+
+/// Omits the shadow modifier completely for cards that render their own static shadow.
+private struct MacCardHoverShadow: ViewModifier {
+    let enabled: Bool
+    let active: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if enabled {
+            content.shadow(
+                color: active ? .black.opacity(0.15) : .clear,
+                radius: active ? 12 : 0,
+                x: 0,
+                y: active ? 4 : 0
+            )
+        } else {
+            content
+        }
     }
 }
 #endif

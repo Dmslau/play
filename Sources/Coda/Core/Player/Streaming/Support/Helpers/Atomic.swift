@@ -1,4 +1,3 @@
-#if os(iOS) || CODA_STREAMING_TESTS
 //
 //  Created by Dimitrios Chatzieleftheriou on 17/06/2020.
 //  Copyright © 2020 Decimal. All rights reserved.
@@ -38,4 +37,3 @@ extension Atomic: Comparable where Value: Comparable {
         lhs.value < rhs.value
     }
 }
-#endif

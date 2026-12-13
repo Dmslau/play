@@ -1,4 +1,3 @@
-#if os(iOS) || CODA_STREAMING_TESTS
 //
 //  Created by Dimitrios Chatzieleftheriou on 03/08/2020.
 //  Copyright © 2020 Decimal. All rights reserved.
@@ -33,4 +32,3 @@ public protocol AudioPlayerDelegate: AnyObject {
     /// Tells the delegate when a metadata read occurred from the stream.
     func audioPlayerDidReadMetadata(player: AudioPlayer, metadata: [String: String])
 }
-#endif

@@ -26,6 +26,7 @@ extension EnvironmentValues {
 /// bar and shrinks back into it here, matching iOS (see CoverZoomMotion).
 struct DesktopNowPlayingPresentation<Content: View>: NSViewRepresentable {
     @Binding var isPresented: Bool
+    var contentScheme: ColorScheme
     var onDismissed: () -> Void
     @ViewBuilder var content: () -> Content
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -34,15 +35,16 @@ struct DesktopNowPlayingPresentation<Content: View>: NSViewRepresentable {
 
     func updateNSView(_ view: PlayerSurface, context: Context) {
         view.onDismissed = onDismissed
-        let drag = DesktopNowPlayingDrag(
-            changed: { [weak view] in view?.dragChanged(translation: $0) },
-            ended: { [weak view] in view?.dragEnded(translation: $0, predicted: $1) ?? false })
-        // The drag value is applied inside the environment snapshot so the
-        // snapshot cannot overwrite it.
-        view.update(isPresented: isPresented, reduceMotion: reduceMotion,
-                    content: AnyView(content()
-                        .environment(\.desktopNowPlayingDrag, drag)
-                        .environment(\.self, context.environment)))
+        view.update(isPresented: isPresented, reduceMotion: reduceMotion, contentScheme: contentScheme) {
+            let drag = DesktopNowPlayingDrag(
+                changed: { [weak view] in view?.dragChanged(translation: $0) },
+                ended: { [weak view] in view?.dragEnded(translation: $0, predicted: $1) ?? false })
+            // The drag value is applied inside the environment snapshot so the
+            // snapshot cannot overwrite it.
+            return AnyView(content()
+                .environment(\.desktopNowPlayingDrag, drag)
+                .environment(\.self, context.environment))
+        }
     }
 
     /// A full-window surface takes the proposed size. The default asks AppKit
@@ -70,6 +72,7 @@ struct DesktopNowPlayingPresentation<Content: View>: NSViewRepresentable {
         private var generation = 0
         private var awaitingFirstLayout = false
         private var reduceMotion = false
+        private var lastContentScheme: ColorScheme?
         var onDismissed: (() -> Void)?
 
         override init(frame: NSRect) {
@@ -109,9 +112,13 @@ struct DesktopNowPlayingPresentation<Content: View>: NSViewRepresentable {
             }
         }
 
-        func update(isPresented: Bool, reduceMotion: Bool, content: AnyView) {
+        func update(isPresented: Bool, reduceMotion: Bool, contentScheme: ColorScheme, makeContent: () -> AnyView) {
+            let reduceMotionChanged = self.reduceMotion != reduceMotion
             self.reduceMotion = reduceMotion
-            if let hosting { hosting.rootView = content }
+            if let hosting, isPresented, (lastContentScheme != contentScheme || reduceMotionChanged || !presented) {
+                lastContentScheme = contentScheme
+                hosting.rootView = makeContent()
+            }
             guard presented != isPresented else { return }
             presented = isPresented
             dragging = false
@@ -119,7 +126,8 @@ struct DesktopNowPlayingPresentation<Content: View>: NSViewRepresentable {
             let token = generation
 
             if isPresented, hosting == nil {
-                let host = NSHostingView(rootView: content)
+                lastContentScheme = contentScheme
+                let host = NSHostingView(rootView: makeContent())
                 host.sizingOptions = []
                 hosting = host
                 surface.addSubview(host)

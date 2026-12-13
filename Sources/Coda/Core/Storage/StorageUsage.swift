@@ -23,7 +23,7 @@ enum AppDataKind: String, CaseIterable, Hashable {
         // The Mac temporary folder is shared with other apps, so it is not counted.
         allCases.filter { $0 != .temporary }
         #else
-        allCases.filter { $0 != .analysis && $0 != .models && $0 != .offlineIndex && $0 != .account && $0 != .application && $0 != .other }
+        allCases.filter { $0 != .analysis && $0 != .models }
         #endif
     }
 }

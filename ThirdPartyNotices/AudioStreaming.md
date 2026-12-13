@@ -4,7 +4,7 @@ Source: https://github.com/dimitris-c/AudioStreaming
 Version: 1.2.8 (`4d9bb98aed4c4a3962fb31d4f7bb44c6696610de`)
 License: MIT. See [AudioStreaming-LICENSE](AudioStreaming-LICENSE).
 
-The iOS playback implementation is integrated into `CodaCore` under `Sources/Coda/Core/Player/Streaming`.
+The playback implementation, used on both macOS and iOS, is integrated into `CodaCore` under `Sources/Coda/Core/Player/Streaming`.
 
 MeloX changes:
 - Seek using exact packet offsets and discard decoded frames up to the requested sample. When the parser cannot supply an exact offset, decode from the beginning of the audio data.

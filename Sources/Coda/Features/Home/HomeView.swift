@@ -24,7 +24,6 @@ final class HomeViewModel: ObservableObject {
         case error(String)
     }
 
-    typealias RadarPlaylist = NeteaseAPI.RadarPlaylist
     typealias ToplistPreview = (tracks: [Track], previousRanks: [Int: Int], growthRatios: [Int: Double])
     private let fetchRadarPlaylists: () async throws -> [RadarPlaylist]
     private let fetchToplistPreview: (Int) async throws -> ToplistPreview
@@ -34,8 +33,8 @@ final class HomeViewModel: ObservableObject {
     private var radarAuthentication: String?
     private var radarRequest: UUID?
 
-    init(fetchRadarPlaylists: @escaping () async throws -> [RadarPlaylist] = { try await NeteaseAPI.radarPlaylists() },
-         fetchToplistPreview: @escaping (Int) async throws -> ToplistPreview = { try await NeteaseAPI.toplistPreviewTracks(id: $0) }) {
+    init(fetchRadarPlaylists: @escaping () async throws -> [RadarPlaylist] = { try await MusicLibrary.radarPlaylists() },
+         fetchToplistPreview: @escaping (Int) async throws -> ToplistPreview = { try await MusicLibrary.toplistPreviewTracks(id: $0) }) {
         self.fetchRadarPlaylists = fetchRadarPlaylists
         self.fetchToplistPreview = fetchToplistPreview
     }
@@ -95,7 +94,7 @@ final class HomeViewModel: ObservableObject {
         }
         @MainActor @Sendable func loadCharts() async -> Bool {
             defer { if refreshGate.isCurrent(ticket) { loadingModules.remove(.toplists) } }
-            guard let charts = try? await NeteaseAPI.toplists(), acceptContent() else { return false }
+            guard let charts = try? await MusicLibrary.toplists(), acceptContent() else { return false }
             let ordered = Self.leadingFirst(charts)
             await withTaskGroup(of: Void.self) { group in
                 for chart in ordered.prefix(3) {
@@ -110,7 +109,7 @@ final class HomeViewModel: ObservableObject {
         @MainActor @Sendable func loadAlbums() async -> Bool {
             defer { if refreshGate.isCurrent(ticket) { loadingModules.remove(.albums) } }
             guard provider.supports(.newAlbums) else { return true }
-            guard let albums = try? await NeteaseAPI.newAlbums(limit: 20), acceptContent() else { return false }
+            guard let albums = try? await MusicLibrary.newAlbums(limit: 20), acceptContent() else { return false }
             newAlbums = albums
             albumPages.replace(albums, hasMore: albums.count == 20)
             if !albums.isEmpty { state = .loaded }
@@ -119,7 +118,7 @@ final class HomeViewModel: ObservableObject {
         @MainActor @Sendable func loadArtists() async -> Bool {
             defer { if refreshGate.isCurrent(ticket) { loadingModules.remove(.artists) } }
             guard provider.supports(.topArtists) else { return true }
-            guard let artists = try? await NeteaseAPI.topArtists(), acceptContent() else { return false }
+            guard let artists = try? await MusicLibrary.topArtists(), acceptContent() else { return false }
             topArtists = artists.shuffled()
             return true
         }
@@ -145,7 +144,7 @@ final class HomeViewModel: ObservableObject {
         guard loggedIn, MusicProviderContext.shared.current.supports(.dailySongs) else { dailyFirstCover = nil; return }
         let binding = MusicProviderContext.shared.authenticationKey
         await SidebarResources.daily.load(lifetime: 86_400, key: SidebarResources.dailyPeriod(), force: force) {
-            try await NeteaseAPI.dailyRecommendSongs()
+            try await MusicLibrary.dailyRecommendSongs()
         }
         guard !Task.isCancelled, binding == MusicProviderContext.shared.authenticationKey else { return }
         dailyFirstCover = SidebarResources.daily.value.first?.album.picUrl
@@ -160,7 +159,7 @@ final class HomeViewModel: ObservableObject {
     /// Loads several platforms' charts side by side; a slow or failing one never
     /// holds back the rest. Not cancelled by the page that asked for it.
     func loadToplists(of providers: [MusicProvider], force: Bool = false,
-                      fetch: @escaping @MainActor () async throws -> [ToplistItem] = { try await NeteaseAPI.toplists() }) async {
+                      fetch: @escaping @MainActor () async throws -> [ToplistItem] = { try await MusicLibrary.toplists() }) async {
         await Task {
             let providers = providers.filter { $0.supports(.toplists) }
             let key = providers.map(\.rawValue).joined(separator: "|") + ":\(MusicProviderContext.shared.ticket)"
@@ -290,6 +289,8 @@ struct CoverCardBody: View {
     var cornerRadius: CGFloat = Theme.Radius.cover
     var reservesTitleSpace = false
     var badge: MusicProvider?
+    /// Shown after the badge, in the same capsule.
+    var badgeLabel: String?
     var onPlay: (() -> Void)?
 
     @State private var isHovering = false
@@ -310,7 +311,10 @@ struct CoverCardBody: View {
                     }
                 }
                 .overlay(alignment: .topLeading) {
-                    if let badge {
+                    if let badge, let badgeLabel {
+                        CoverInfoBadge(provider: badge, text: badgeLabel)
+                            .padding(Theme.Spacing.small)
+                    } else if let badge {
                         CoverPlatformMarks(providers: [badge])
                     }
                 }
@@ -318,11 +322,13 @@ struct CoverCardBody: View {
                 // play control stays outside so it remains a live control.
                 .drawingGroup()
                 .overlay(alignment: .bottomLeading) {
-                    if let onPlay {
-                        PlayOverlayButton(visible: isHovering, action: onPlay)
+                    if let onPlay, isHovering {
+                        PlayOverlayButton(visible: true, action: onPlay)
                             .padding(Theme.Spacing.small)
+                            .transition(.opacity.combined(with: .scale(scale: 0.7)))
                     }
                 }
+                .animation(AppAnimation.spring, value: isHovering)
 
             Text(title)
                 .font(Theme.Typography.body.weight(.medium))
@@ -342,7 +348,7 @@ struct CoverCardBody: View {
         .frame(maxWidth: flexibleWidth ? .infinity : size, alignment: .leading)
         .contentShape(Rectangle())
         #if os(macOS)
-        .scrollAwareHover { isHovering = $0 }
+        .modifier(ConditionalHover(enabled: onPlay != nil) { isHovering = $0 })
         #endif
     }
 
@@ -352,14 +358,32 @@ struct CoverCardBody: View {
             Color.clear
                 .aspectRatio(1, contentMode: .fit)
                 .overlay {
-                    PlaylistArtwork(coverURL: coverURL, playlistID: playlistID)
+                    PlaylistArtwork(coverURL: coverURL, playlistID: playlistID, animated: false)
                 }
         } else {
-            PlaylistArtwork(coverURL: coverURL, playlistID: playlistID)
+            PlaylistArtwork(coverURL: coverURL, playlistID: playlistID, animated: false)
                 .frame(width: size, height: size)
         }
     }
 }
+
+#if os(macOS)
+/// Attaches `scrollAwareHover` only when a card actually reacts to hover,
+/// avoiding redundant tracking areas on shelves whose cards have no play overlay.
+private struct ConditionalHover: ViewModifier {
+    let enabled: Bool
+    let action: (Bool) -> Void
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if enabled {
+            content.scrollAwareHover(perform: action)
+        } else {
+            content
+        }
+    }
+}
+#endif
 
 
 /// Playlist rows with chart position in the trailing duration slot.

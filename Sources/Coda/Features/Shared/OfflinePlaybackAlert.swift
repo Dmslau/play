@@ -1,14 +1,30 @@
+import Combine
 import SwiftUI
 
+@MainActor
+private final class OfflinePlaybackIssueState: ObservableObject {
+    static let shared = OfflinePlaybackIssueState()
+    @Published private(set) var issue: OfflinePlaybackIssue?
+
+    private init() {
+        let player = PlayerService.shared
+        issue = player.offlineIssue
+        player.$offlineIssue
+            .removeDuplicates { $0?.kind == $1?.kind && $0?.trackName == $1?.trackName }
+            .assign(to: &$issue)
+    }
+}
+
 struct OfflinePlaybackAlert: ViewModifier {
-    @ObservedObject var player: PlayerService
+    let player: PlayerService
+    @ObservedObject private var state = OfflinePlaybackIssueState.shared
     let onDownloads: () -> Void
     var enabled = true
 
     func body(content: Content) -> some View {
-        content.alert(title, isPresented: Binding(get: { enabled && player.offlineIssue != nil }, set: {
+        content.alert(title, isPresented: Binding(get: { enabled && state.issue != nil }, set: {
             if enabled && !$0 { player.offlineIssue = nil }
-        }), presenting: enabled ? player.offlineIssue : nil) { issue in
+        }), presenting: enabled ? state.issue : nil) { issue in
             if issue.kind == .missingTrack {
                 Button("播放下一首离线歌曲") { player.playNextAvailableOffline() }
             }
@@ -24,6 +40,6 @@ struct OfflinePlaybackAlert: ViewModifier {
     }
 
     private var title: String {
-        player.offlineIssue?.kind == .emptyQueue ? String(localized: "暂无离线歌曲") : String(localized: "歌曲暂不可离线播放")
+        state.issue?.kind == .emptyQueue ? String(localized: "暂无离线歌曲") : String(localized: "歌曲暂不可离线播放")
     }
 }

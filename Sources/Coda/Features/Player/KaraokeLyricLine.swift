@@ -169,11 +169,18 @@ private struct KaraokeLineContent {
 final class KaraokeLineView: NSView {
     private var content = KaraokeLineContent()
     private var playing = false
-    private var displayLink: CADisplayLink?
+    private var displayLink: CADisplayLink? {
+        didSet {
+            if let oldValue, oldValue !== displayLink { FrameMeter.forget(oldValue) }
+            RenderActivity.change("逐字歌词", from: oldValue != nil, to: displayLink != nil)
+        }
+    }
     private var revision: UInt = 0
+    private let linkTarget = MacKaraokeLineLinkTarget()
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
+        linkTarget.view = self
         wantsLayer = true
         // Never stretch a stale bitmap while the frame animates.
         layerContentsRedrawPolicy = .onSetNeedsDisplay
@@ -182,6 +189,11 @@ final class KaraokeLineView: NSView {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    deinit {
+        if displayLink != nil { RenderActivity.change("逐字歌词", from: true, to: false) }
+        displayLink?.invalidate()
+    }
 
     /// The glyph tiles are 8-bit sRGB. AppKit gives the layer of a view in a
     /// wide-colour window a 16-bit store, and every 60 fps repaint then
@@ -267,7 +279,7 @@ final class KaraokeLineView: NSView {
 
     private func startDisplayLink() {
         guard displayLink == nil else { return }
-        let link = displayLink(target: self, selector: #selector(step(_:)))
+        let link = displayLink(target: linkTarget, selector: #selector(MacKaraokeLineLinkTarget.step(_:)))
         // The link alone sets the cadence: a second timer check here dropped
         // every callback that arrived a fraction early, halving the rate.
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
@@ -280,7 +292,8 @@ final class KaraokeLineView: NSView {
         displayLink = nil
     }
 
-    @objc private func step(_ link: CADisplayLink) {
+    fileprivate func step(_ link: CADisplayLink) {
+        FrameMeter.record("逐字歌词", link: link)
         // The drawing surface ticks independently of SwiftUI layout.
         guard let dirty = content.invalidatedRect(at: PlayerService.shared.lyricsCursor.playbackTime) else { return }
         let visible = dirty.intersection(bounds)
@@ -292,6 +305,12 @@ final class KaraokeLineView: NSView {
         super.setFrameSize(newSize)
         if changed { needsDisplay = true }
     }
+}
+
+@MainActor
+private final class MacKaraokeLineLinkTarget: NSObject {
+    weak var view: KaraokeLineView?
+    @objc func step(_ link: CADisplayLink) { view?.step(link) }
 }
 #else
 /// The host for a karaoke line: draws the line, and runs a display link that
@@ -305,7 +324,12 @@ private final class KaraokeLineLinkTarget: NSObject {
 final class KaraokeLineView: UIView {
     private var content = KaraokeLineContent()
     private var playing = false
-    private var displayLink: CADisplayLink?
+    private var displayLink: CADisplayLink? {
+        didSet {
+            if let oldValue, oldValue !== displayLink { FrameMeter.forget(oldValue) }
+            RenderActivity.change("逐字歌词", from: oldValue != nil, to: displayLink != nil)
+        }
+    }
     private var revision: UInt = 0
     private var drawnSize = CGSize.zero
     private let linkTarget = KaraokeLineLinkTarget()
@@ -315,6 +339,10 @@ final class KaraokeLineView: UIView {
         backgroundColor = .clear
         // Never stretch a stale bitmap while the frame animates.
         contentMode = .topLeft
+        // The wipe repaints at up to 60 fps; rasterizing the glyph images,
+        // glows and gradient masks took some 40% of the main thread inside
+        // the Core Animation commit. Recorded here, it is drawn off it.
+        layer.drawsAsynchronously = true
         NotificationCenter.default.addObserver(self, selector: #selector(suspendRendering),
             name: UIApplication.didEnterBackgroundNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(resumeRendering),
@@ -325,6 +353,7 @@ final class KaraokeLineView: UIView {
 
     deinit {
         NotificationCenter.default.removeObserver(self)
+        if displayLink != nil { RenderActivity.change("逐字歌词", from: true, to: false) }
         displayLink?.invalidate()
     }
 
@@ -406,6 +435,7 @@ final class KaraokeLineView: UIView {
     }
 
     fileprivate func step(_ link: CADisplayLink) {
+        FrameMeter.record("逐字歌词", link: link)
         guard let dirty = content.invalidatedRect(at: PlayerService.shared.lyricsCursor.playbackTime) else { return }
         // The renderer works bottom-up.
         let visible = CGRect(x: dirty.minX, y: bounds.height - dirty.maxY,

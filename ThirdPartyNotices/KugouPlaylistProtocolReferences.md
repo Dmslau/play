@@ -1,5 +1,7 @@
 # KuGou playlist protocol references
 
+> 2026-12-10 起，应用不再内置音乐平台。酷狗的 Swift 实现已移除，改写为 `coda-plugins` 仓库的 `kugou` 插件。以下为历史版本的记录。
+
 Kumone's Swift playlist creation, collection, song-addition and unsubscription
 requests were checked against the public protocol modules in
 https://github.com/MakcRe/KuGouMusicApi:
@@ -34,7 +36,7 @@ catalog downloads also reference `module/user_history.js`, `user_listen.js`,
 `util/crypto.js`. Those references provide protocol fields, cursor semantics,
 the raw RSA listening envelope, the existing cloud AES/RSA envelope and
 resource signatures. The Swift adapters use Kumone's account generation checks,
-track model, storage validation and existing UI. See `docs/development/kugou-cloud-library.md`.
+track model, storage validation and existing UI. See `docs/archive/native-platforms/kugou-cloud-library.md`.
 
 Real playback reporting additionally references `module/playhistory_upload.js`
 and `module/user_listen_report.js` for CSCC endpoint names, event fields,

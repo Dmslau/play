@@ -127,4 +127,34 @@ import Testing
         #expect(ticks([9.8]) == 0)
         #expect(ticks([0], count: 0) == 0)
     }
+
+    @Test func coverFlowCapsCoverSizeOnLargeCanvases() {
+        let mac = CoverFlowGeometry(size: CGSize(width: 1440, height: 850))
+        #expect(mac.side <= 400)
+        #expect(mac.center.y - mac.side / 2 > 0)
+        #expect(mac.center.y + mac.side / 2 + 50 < 850)
+
+        let portraitPad = CoverFlowGeometry(size: CGSize(width: 834, height: 1130))
+        #expect(portraitPad.side <= 400)
+        #expect(portraitPad.side > 300)
+        #expect(portraitPad.x(CGFloat(portraitPad.reach)) > 834 / 2)
+    }
+
+    @Test func compactBreakpointUsesHysteresis() {
+        #expect(WindowLayout.resolveCompact(width: 720, current: false))
+        #expect(!WindowLayout.resolveCompact(width: 750, current: false))
+        #expect(WindowLayout.resolveCompact(width: 770, current: true))
+        #expect(!WindowLayout.resolveCompact(width: 780, current: true))
+    }
+
+    @MainActor @Test func coverFlowAvailabilityMatchesSupportedRoutes() {
+        #expect(CoverFlowOverlay.Page.isAvailable(tab: .library, path: [], collectionsTab: .albums))
+        #expect(CoverFlowOverlay.Page.isAvailable(tab: .library, path: [.collections], collectionsTab: .albums))
+        #expect(!CoverFlowOverlay.Page.isAvailable(tab: .library, path: [.collections], collectionsTab: .artists))
+        #expect(CoverFlowOverlay.Page.isAvailable(tab: .library, path: [.playlist(1)], collectionsTab: .albums))
+        #expect(CoverFlowOverlay.Page.isAvailable(tab: .home, path: [.daily], collectionsTab: .albums))
+        #expect(!CoverFlowOverlay.Page.isAvailable(tab: .home, path: [], collectionsTab: .albums))
+        #expect(!CoverFlowOverlay.Page.isAvailable(tab: .search, path: [], collectionsTab: .albums))
+        #expect(!CoverFlowOverlay.Page.isAvailable(tab: .library, path: [.sidebar(.settings)], collectionsTab: .albums))
+    }
 }

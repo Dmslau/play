@@ -6,13 +6,13 @@ iPhone 和 iPad 共用 `Sources/iOS&iPadOS/CodaIOSApp.swift` 作为 App 入口�
 
 CarPlay 单元测试源码位于根目录的 `Tests/CodaIOSCoreTests`，使用 `CodaIOSCoreTests` Scheme。界面测试源码位于 `CodaIOSUITests`，使用 `CodaIOS` Scheme。两个模拟器测试入口分别是 `make ios-test` 和 `make ios-uitest`，可以通过 `IOS_DESTINATION` 指定目标。
 
-正式版标识为 `wow.caicai.coda`。开发安装通过构建参数覆盖为 `wow.caicai.coda.dev`，显示 Coda Dev，不修改项目默认团队配置。
+正式版标识为 `wow.caicai.coda`。开发安装通过构建参数覆盖应用标识，显示 Coda Dev，不修改项目默认团队配置：模拟器用 `wow.caicai.coda.dev`，真机用 `wow.caicai.coda.dev2`（免费开发团队无法再注册 `.dev`）。下面是真机构建命令。
 
 ```sh
 xcodebuild -workspace ios/CodaIOS.xcworkspace -scheme CodaIOS -configuration Debug \
   -destination 'generic/platform=iOS' -derivedDataPath /tmp/coda-device-build \
   -allowProvisioningUpdates DEVELOPMENT_TEAM="$CODA_DEVELOPMENT_TEAM" \
-  PRODUCT_BUNDLE_IDENTIFIER=wow.caicai.coda.dev \
+  PRODUCT_BUNDLE_IDENTIFIER=wow.caicai.coda.dev2 \
   INFOPLIST_KEY_CFBundleDisplayName='Coda Dev' build
 ```
 

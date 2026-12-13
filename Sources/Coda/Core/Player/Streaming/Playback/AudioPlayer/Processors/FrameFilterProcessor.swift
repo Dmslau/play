@@ -1,4 +1,3 @@
-#if os(iOS) || CODA_STREAMING_TESTS
 //
 //  Created by Dimitrios C on 19/05/2021.
 //  Copyright © 2021 Decimal. All rights reserved.
@@ -149,9 +148,11 @@ final class FrameFilterProcessor: NSObject, FrameFiltering {
     }
 
     private func process(buffer: AVAudioPCMBuffer, when: AVAudioTime) {
-        lock.lock(); defer { lock.unlock() }
-        guard !entries.isEmpty else { return }
-        for entry in entries {
+        lock.lock()
+        let snapshot = entries
+        lock.unlock()
+        guard !snapshot.isEmpty else { return }
+        for entry in snapshot {
             entry.filter(buffer, when)
         }
     }
@@ -175,4 +176,3 @@ final class FrameFilterProcessor: NSObject, FrameFiltering {
         mixerNode.removeTap(onBus: 0)
     }
 }
-#endif

@@ -30,8 +30,8 @@ struct SearchIdentity {
 
     /// "叶惠美" and "葉惠美 (Deluxe)" are one album to a song on it.
     private static func albumKey(_ name: String) -> String {
-        let parsed = LyricsTitle(name)
-        return parsed.base.isEmpty ? LyricsMatching.normalized(name) : parsed.base
+        let parsed = RecordingTitle(name)
+        return parsed.base.isEmpty ? RecordingMatcher.normalized(name) : parsed.base
     }
 
     static func album(_ album: AlbumSummary) -> SearchIdentity? {
@@ -52,8 +52,8 @@ struct SearchIdentity {
 
     private static func make(_ kind: Kind, title: String, artists: [String],
                              durationMS: Int = 0, trackCount: Int = 0, album: String = "") -> SearchIdentity? {
-        let parsed = LyricsTitle(title)
-        let base = parsed.base.isEmpty ? LyricsMatching.normalized(title) : parsed.base
+        let parsed = RecordingTitle(title)
+        let base = parsed.base.isEmpty ? RecordingMatcher.normalized(title) : parsed.base
         let credited = artists.flatMap(credits).map(spellings).filter { !$0.isEmpty }
         guard !base.isEmpty, !credited.isEmpty else { return nil }
         let named = parsed.annotations.filter { isEdition($0) && !plainEditions.contains($0) }
@@ -95,22 +95,14 @@ struct SearchIdentity {
 
     private static func credits(_ text: String) -> [String] {
         // "Earth, Wind & Fire" stays one artist when written the same way on both platforms.
-        let parts = LyricsMatching.artists(in: text)
+        let parts = RecordingMatcher.credits(in: text)
         return parts.count > 1 ? parts + [text] : parts
     }
 
     /// "Taylor Swift (泰勒·斯威夫特)" answers to both names.
     private static func spellings(of name: String) -> Set<String> {
         if isDecorated(name) { return [name.trimmingCharacters(in: .whitespaces).lowercased()] }
-        var outside = "", inside = ""
-        var depth = 0
-        for character in name {
-            if "(（[【".contains(character) { depth += 1; inside.append(" ") }
-            else if ")）]】".contains(character) { depth = max(0, depth - 1) }
-            else if depth > 0 { inside.append(character) }
-            else { outside.append(character) }
-        }
-        return Set([name, outside, inside].map(LyricsArtistName.key)).subtracting([""])
+        return RecordingArtistName.spellings(of: name)
     }
 
     /// A look-alike of another name: a symbol in it, or punctuation after Chinese text.

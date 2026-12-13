@@ -154,10 +154,8 @@ actor DownloadCatalogStore {
 enum ConnectivityFailure {
     /// The network error inside the streaming player's wrappers.
     static func unwrapped(_ error: Error) -> Error {
-        #if os(iOS) || CODA_STREAMING_TESTS
         if let player = error as? AudioPlayerError, case .networkError(.failure(let inner)) = player { return unwrapped(inner) }
         if let network = error as? NetworkError, case .failure(let inner) = network { return unwrapped(inner) }
-        #endif
         return error
     }
 

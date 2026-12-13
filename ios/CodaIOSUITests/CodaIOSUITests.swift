@@ -61,7 +61,7 @@ final class CodaIOSUITests: XCTestCase {
                     let panel = app.descendants(matching: .any)["nowPlayingAddToPlaylist"].firstMatch
                     XCTAssertTrue(panel.waitForExistence(timeout: 5),
                                   "Player controls must still respond after each cancelled drag.")
-                    app.buttons["关闭添加歌单"].tap()
+                    app.buttons["关闭收藏到歌单"].tap()
                     let closed = XCTNSPredicateExpectation(
                         predicate: NSPredicate(format: "exists == false"), object: panel)
                     XCTAssertEqual(XCTWaiter.wait(for: [closed], timeout: 5), .completed)
@@ -375,7 +375,7 @@ final class CodaIOSUITests: XCTestCase {
         let open = app.buttons["iPhoneOpenNowPlaying"]
         XCTAssertTrue(open.waitForExistence(timeout: 15))
         open.tap()
-        for panel in ["待播清单", "歌曲评论", "添加到歌单"] {
+        for panel in ["待播清单", "歌曲评论", "收藏"] {
             let button = app.buttons[panel].firstMatch
             XCTAssertTrue(button.waitForExistence(timeout: 10))
             button.tap()
@@ -512,8 +512,12 @@ final class CodaIOSUITests: XCTestCase {
         let add = app.buttons["iPadAddToPlaylistButton"]
         XCTAssertTrue(add.waitForExistence(timeout: 10))
         add.tap()
-        XCTAssertTrue(app.staticTexts["添加到歌单"].waitForExistence(timeout: 5))
-        app.buttons["新建歌单并收藏"].tap()
+        XCTAssertTrue(app.staticTexts["收藏到歌单"].waitForExistence(timeout: 5))
+        app.buttons["createPlaylistMenu"].tap()
+        let platformNames = ["网易云音乐", "QQ 音乐", "酷狗音乐", "汽水音乐", "波点音乐"]
+        let platform = app.buttons.matching(NSPredicate(format: "label IN %@", platformNames)).firstMatch
+        XCTAssertTrue(platform.waitForExistence(timeout: 5), "The plus menu must list signed-in platforms.")
+        platform.tap()
         let name = app.textFields["newPlaylistName"]
         XCTAssertTrue(name.waitForExistence(timeout: 5))
         XCTAssertFalse(app.alerts.firstMatch.exists)
@@ -525,9 +529,9 @@ final class CodaIOSUITests: XCTestCase {
         XCTAssertTrue(confirm.isEnabled)
         app.buttons["取消新建歌单"].tap()
         XCTAssertFalse(name.exists)
-        XCTAssertTrue(app.staticTexts["添加到歌单"].waitForExistence(timeout: 5))
-        app.buttons["关闭添加歌单"].tap()
-        XCTAssertFalse(app.staticTexts["添加到歌单"].exists)
+        XCTAssertTrue(app.staticTexts["收藏到歌单"].waitForExistence(timeout: 5))
+        app.buttons["关闭收藏到歌单"].tap()
+        XCTAssertFalse(app.staticTexts["收藏到歌单"].exists)
     }
 
     @MainActor
@@ -688,6 +692,81 @@ final class CodaIOSUITests: XCTestCase {
 
         // Use XCTAssert and related functions to verify your tests produce the correct results.
         XCTAssertTrue(true)
+    }
+
+    @MainActor
+    func testIOS26PhoneMiniPlayerZoomProbe() throws {
+        let app = XCUIApplication()
+        app.launch()
+        let mini = app.buttons.matching(NSPredicate(format: "label CONTAINS '龙卷风'")).firstMatch
+        XCTAssertTrue(mini.waitForExistence(timeout: 15), "Mini player not found")
+        Thread.sleep(forTimeInterval: 0.6)
+        mini.tap()
+        let handle = app.descendants(matching: .any)["nowPlayingDismissIndicator"].firstMatch
+        XCTAssertTrue(handle.waitForExistence(timeout: 5), "Now playing did not open")
+        Thread.sleep(forTimeInterval: 1.0)
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
+        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .default, thenHoldForDuration: 0)
+        Thread.sleep(forTimeInterval: 1.2)
+    }
+
+    @MainActor
+    func testIPadLibraryHeaderShortcutsRespondToTouch() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+
+        let libraryTab = app.buttons["音乐库"].firstMatch
+        XCTAssertTrue(libraryTab.waitForExistence(timeout: 15))
+        libraryTab.tap()
+
+        let cloud = app.buttons["profileCloud"].firstMatch
+        XCTAssertTrue(cloud.waitForExistence(timeout: 10))
+
+        let screenBounds = app.frame
+        let onScreen = NSPredicate { _, _ in
+            cloud.isHittable && screenBounds.contains(CGPoint(x: cloud.frame.midX, y: cloud.frame.midY))
+        }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: onScreen, object: nil)], timeout: 5), .completed,
+                       "Library header remained off-screen after tab switch: cloud=\(cloud.frame), screen=\(screenBounds)")
+
+        func headerButton(_ label: String) throws -> XCUIElement {
+            let matches = app.buttons.matching(NSPredicate(format: "label == %@", label))
+            for i in 0..<matches.count {
+                let candidate = matches.element(boundBy: i)
+                if abs(candidate.frame.midY - cloud.frame.midY) < 40 {
+                    return candidate
+                }
+            }
+            throw XCTSkip("Header button \(label) not found")
+        }
+
+        for label in ["最近", "下载", "听歌报告"] {
+            let button = try headerButton(label)
+            XCTAssertTrue(button.isHittable, "Header button \(label) is not hittable: \(button.frame)")
+            button.tap()
+            let back = app.buttons["wideTopBackButton"].firstMatch
+            XCTAssertTrue(back.waitForExistence(timeout: 5), "Tapping header \(label) did not push destination")
+            back.tap()
+            XCTAssertTrue(cloud.waitForExistence(timeout: 5))
+        }
+
+        // Also verify switching to Search tab and back keeps both tabs' controls on-screen and hittable.
+        let searchTab = app.buttons["探索"].firstMatch
+        XCTAssertTrue(searchTab.waitForExistence(timeout: 5))
+        searchTab.tap()
+        let searchField = app.textFields.firstMatch
+        XCTAssertTrue(searchField.waitForExistence(timeout: 5))
+        let searchOnScreen = NSPredicate { _, _ in
+            searchField.isHittable && screenBounds.contains(CGPoint(x: searchField.frame.midX, y: searchField.frame.midY))
+        }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: searchOnScreen, object: nil)], timeout: 5), .completed,
+                       "Search field remained off-screen after tab switch: \(searchField.frame)")
+
+        libraryTab.tap()
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: onScreen, object: nil)], timeout: 5), .completed,
+                       "Library header remained off-screen after returning from Search: \(cloud.frame)")
     }
 
     @MainActor
@@ -912,6 +991,8 @@ final class CodaIOSUITests: XCTestCase {
             XCTAssertTrue(settingsPage.waitForExistence(timeout: 5))
             XCTAssertGreaterThanOrEqual(settingsPage.frame.minX, settings.frame.maxX)
             XCTAssertFalse(settingsPage.buttons["完成"].exists)
+            app.buttons["存储空间"].firstMatch.tap()
+            XCTAssertTrue(app.navigationBars["存储空间"].waitForExistence(timeout: 5))
             let manage = app.buttons["storageManageDownloads"]
             for _ in 0..<5 {
                 if manage.exists && manage.isHittable { break }

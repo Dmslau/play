@@ -1,0 +1,577 @@
+{
+  "account" : {
+    "avatarURL" : "https:\/\/example.com\/a.png",
+    "credentials" : {
+      "qm_keyst" : "key",
+      "uin" : "10001"
+    },
+    "id" : "qq:10001",
+    "nickname" : "测试账号",
+    "provider" : "qq",
+    "userID" : "10001"
+  },
+  "catalog" : {
+    "albums" : {
+      "-4" : {
+        "artistName" : "周杰伦",
+        "id" : "0024bjiL2aocxT",
+        "name" : "叶惠美",
+        "releaseDateMS" : 1059667200000,
+        "releaseType" : "专辑",
+        "source" : "qq",
+        "trackCount" : 11
+      }
+    },
+    "artists" : {
+      "-3" : {
+        "id" : "0025NhlN2yWrP4",
+        "name" : "周杰伦",
+        "source" : "qq"
+      }
+    },
+    "charts" : [
+      -5
+    ],
+    "likedCovers" : {
+      "-7" : "https:\/\/example.com\/c.jpg"
+    },
+    "pendingDeleted" : {
+      "qq:10001" : [
+        -6
+      ]
+    },
+    "playlists" : {
+      "-2" : {
+        "creatorName" : "",
+        "id" : 3,
+        "isSubscribed" : false,
+        "kugouCreateGID" : "gid",
+        "kugouCreateListID" : "3",
+        "kugouCreateUserID" : "1001",
+        "kugouGlobalCollectionID" : "collection_3_1001_3_0",
+        "kugouIntro" : "简介",
+        "kugouSort" : 2,
+        "kugouTags" : "标签",
+        "name" : "酷狗歌单",
+        "source" : "kugou",
+        "specialType" : 0,
+        "trackCount" : 5
+      }
+    },
+    "songs" : {
+      "-1" : {
+        "album" : "叶惠美",
+        "artists" : "周杰伦",
+        "coverURL" : "https:\/\/y.gtimg.cn\/x.jpg",
+        "duration" : 269,
+        "fee" : 8,
+        "id" : 97773,
+        "name" : "晴天",
+        "qqAlbumMID" : "0024bjiL2aocxT",
+        "qqArtistReferences" : [
+          {
+            "id" : "0025NhlN2yWrP4",
+            "name" : "周杰伦",
+            "source" : "qq"
+          }
+        ],
+        "qqMediaMid" : "002Wrf0E3ynzO3",
+        "qqMid" : "0039MnYb0qxYhV",
+        "source" : "qq"
+      }
+    }
+  },
+  "identifiers" : {
+    "bodian:artist:336" : -10418842351091082,
+    "bodian:playlist:ai:0:潮趣日推" : -32697299328396905,
+    "bodian:song:228908" : -32997516409279341,
+    "kugou:cloud:1001:f-1:aabbccddeeff00112233445566778899" : -11556169467580238,
+    "kugou:playlist:3" : -54148085446171517,
+    "kugou:song:0e5aa4b5c0f6d1a3b4c5d6e7f8091a2b" : -52239108437314340,
+    "netease:song:186016" : 186016,
+    "qishui:album:7300000000000000002" : -67562072793422577,
+    "qishui:playlist:7300" : -40604123232272634,
+    "qishui:song:7300000000000000001" : -2823206820858276,
+    "qq:album:0024bjiL2aocxT" : -45447296905722254,
+    "qq:artist:0025NhlN2yWrP4" : -55002669979670317,
+    "qq:playlist:8000001" : -34129099246260595,
+    "qq:song:0039MnYb0qxYhV" : -48812715744570383
+  },
+  "identityKeys" : {
+    "bodian" : "bodian-228908",
+    "kugou" : "kugou-32042828",
+    "kugouCloud" : "kugou-1",
+    "netease" : "netease-186016",
+    "qishui" : "qishui-7300000000000000001",
+    "qq" : "qq-0039MnYb0qxYhV"
+  },
+  "playlistIDs" : {
+    "bodian" : -32697299328396905,
+    "bodianChart" : -39415524889136982,
+    "kugou" : -54148085446171517,
+    "qishui" : -62797373000157380,
+    "qq" : -34129099246260595
+  },
+  "playlists" : {
+    "bodian" : {
+      "bodian" : {
+        "aiIndex" : 0,
+        "passRecName" : "潮趣日推",
+        "playlistID" : "ai:0:潮趣日推",
+        "source" : 0
+      },
+      "creatorName" : "",
+      "id" : 5,
+      "name" : "波点 AI",
+      "source" : "bodian",
+      "specialType" : 0,
+      "trackCount" : 30
+    },
+    "bodianChart" : {
+      "bodian" : {
+        "isChart" : true,
+        "playlistID" : "93",
+        "source" : 4
+      },
+      "creatorName" : "",
+      "id" : 6,
+      "name" : "波波榜",
+      "source" : "bodian",
+      "specialType" : 0,
+      "trackCount" : 100
+    },
+    "kugou" : {
+      "creatorName" : "",
+      "id" : 3,
+      "isSubscribed" : false,
+      "kugouCreateGID" : "gid",
+      "kugouCreateListID" : "3",
+      "kugouCreateUserID" : "1001",
+      "kugouGlobalCollectionID" : "collection_3_1001_3_0",
+      "kugouIntro" : "简介",
+      "kugouSort" : 2,
+      "kugouTags" : "标签",
+      "name" : "酷狗歌单",
+      "source" : "kugou",
+      "specialType" : 0,
+      "trackCount" : 5
+    },
+    "netease" : {
+      "creatorName" : "",
+      "id" : 24381616,
+      "name" : "网易云歌单",
+      "source" : "netease",
+      "specialType" : 0,
+      "trackCount" : 10
+    },
+    "qishui" : {
+      "creatorName" : "",
+      "id" : 4,
+      "name" : "汽水电台",
+      "qishui" : {
+        "playlistID" : "7300",
+        "radio" : {
+          "flowType" : 2,
+          "triggerInfo" : "trigger"
+        },
+        "type" : 3
+      },
+      "source" : "qishui",
+      "specialType" : 0,
+      "trackCount" : 0
+    },
+    "qq" : {
+      "coverURL" : "https:\/\/y.gtimg.cn\/p.jpg",
+      "creatorName" : "",
+      "id" : 8000001,
+      "isOwned" : true,
+      "isQQRadio" : false,
+      "name" : "QQ 歌单",
+      "ownerID" : "10001",
+      "qqDirectoryID" : 201,
+      "source" : "qq",
+      "specialType" : 0,
+      "trackCount" : 12
+    }
+  },
+  "providers" : [
+    "netease",
+    "qq",
+    "kugou",
+    "qishui",
+    "bodian"
+  ],
+  "songIDs" : {
+    "bodian" : -32997516409279341,
+    "kugou" : -52239108437314340,
+    "kugouCloud" : -11556169467580238,
+    "netease" : 186016,
+    "qishui" : -2823206820858276,
+    "qq" : -48812715744570383
+  },
+  "songs" : {
+    "bodian" : {
+      "album" : "波点专辑",
+      "artists" : "波点歌手",
+      "bodian" : {
+        "albumID" : "12345",
+        "artists" : [
+          {
+            "id" : "336",
+            "name" : "波点歌手",
+            "source" : "bodian"
+          }
+        ],
+        "freeSign" : "sign",
+        "musicID" : "228908"
+      },
+      "duration" : 210,
+      "fee" : 1,
+      "id" : 3,
+      "name" : "波点歌曲",
+      "source" : "bodian"
+    },
+    "kugou" : {
+      "album" : "叶惠美",
+      "artists" : "周杰伦",
+      "duration" : 270,
+      "fee" : 0,
+      "id" : 32042828,
+      "kugouAlbumAudioId" : "32042828",
+      "kugouAlbumId" : "960399",
+      "kugouHash" : "0E5AA4B5C0F6D1A3B4C5D6E7F8091A2B",
+      "kugouMixSongID" : "32042828",
+      "kugouQualityHashes" : {
+        "flac" : "1F2E3D4C5B6A79881F2E3D4C5B6A7988"
+      },
+      "name" : "晴天",
+      "source" : "kugou"
+    },
+    "kugouCloud" : {
+      "album" : "",
+      "artists" : "某人",
+      "duration" : 200,
+      "fee" : 0,
+      "id" : 1,
+      "kugouCloud" : {
+        "audioID" : "a-1",
+        "byteCount" : 4000000,
+        "fileID" : "f-1",
+        "name" : "云盘歌曲.mp3",
+        "ownerID" : "1001"
+      },
+      "kugouHash" : "AABBCCDDEEFF00112233445566778899",
+      "name" : "云盘歌曲",
+      "source" : "kugou"
+    },
+    "netease" : {
+      "album" : "叶惠美",
+      "artists" : "周杰伦",
+      "coverURL" : "https:\/\/p1.music.126.net\/x.jpg",
+      "duration" : 269.60000000000002,
+      "fee" : 1,
+      "id" : 186016,
+      "name" : "晴天",
+      "source" : "netease"
+    },
+    "qishui" : {
+      "album" : "汽水专辑",
+      "artists" : "汽水歌手",
+      "duration" : 180.5,
+      "fee" : 0,
+      "id" : 2,
+      "name" : "汽水歌曲",
+      "qishui" : {
+        "albumID" : "7300000000000000002",
+        "artists" : [
+          {
+            "coverURL" : "https:\/\/example.com\/a.jpg",
+            "id" : "6812345",
+            "name" : "汽水歌手",
+            "source" : "qishui"
+          }
+        ],
+        "trackID" : "7300000000000000001"
+      },
+      "source" : "qishui"
+    },
+    "qq" : {
+      "album" : "叶惠美",
+      "artists" : "周杰伦",
+      "coverURL" : "https:\/\/y.gtimg.cn\/x.jpg",
+      "duration" : 269,
+      "fee" : 8,
+      "id" : 97773,
+      "name" : "晴天",
+      "qqAlbumMID" : "0024bjiL2aocxT",
+      "qqArtistReferences" : [
+        {
+          "id" : "0025NhlN2yWrP4",
+          "name" : "周杰伦",
+          "source" : "qq"
+        }
+      ],
+      "qqMediaMid" : "002Wrf0E3ynzO3",
+      "qqMid" : "0039MnYb0qxYhV",
+      "source" : "qq"
+    }
+  },
+  "tracks" : {
+    "bodian" : {
+      "al" : {
+        "id" : -58203373007144123,
+        "name" : "波点专辑",
+        "picUrl" : ""
+      },
+      "alia" : [
+
+      ],
+      "ar" : [
+        {
+          "id" : -10418842351091082,
+          "name" : "波点歌手"
+        }
+      ],
+      "dt" : 210000,
+      "fee" : 1,
+      "id" : -32997516409279341,
+      "mv" : 0,
+      "name" : "波点歌曲",
+      "no" : 0,
+      "platformSong" : {
+        "album" : "波点专辑",
+        "artists" : "波点歌手",
+        "bodian" : {
+          "albumID" : "12345",
+          "artists" : [
+            {
+              "id" : "336",
+              "name" : "波点歌手",
+              "source" : "bodian"
+            }
+          ],
+          "freeSign" : "sign",
+          "musicID" : "228908"
+        },
+        "duration" : 210,
+        "fee" : 1,
+        "id" : 3,
+        "name" : "波点歌曲",
+        "source" : "bodian"
+      },
+      "tns" : [
+
+      ]
+    },
+    "kugou" : {
+      "al" : {
+        "id" : -51853544604058512,
+        "name" : "叶惠美"
+      },
+      "alia" : [
+
+      ],
+      "ar" : [
+        {
+          "id" : -62791429586333194,
+          "name" : "周杰伦"
+        }
+      ],
+      "dt" : 270000,
+      "fee" : 0,
+      "id" : -52239108437314340,
+      "mv" : 0,
+      "name" : "晴天",
+      "no" : 0,
+      "platformSong" : {
+        "album" : "叶惠美",
+        "artists" : "周杰伦",
+        "duration" : 270,
+        "fee" : 0,
+        "id" : 32042828,
+        "kugouAlbumAudioId" : "32042828",
+        "kugouAlbumId" : "960399",
+        "kugouHash" : "0E5AA4B5C0F6D1A3B4C5D6E7F8091A2B",
+        "kugouMixSongID" : "32042828",
+        "kugouQualityHashes" : {
+          "flac" : "1F2E3D4C5B6A79881F2E3D4C5B6A7988"
+        },
+        "name" : "晴天",
+        "source" : "kugou"
+      },
+      "tns" : [
+
+      ]
+    },
+    "kugouCloud" : {
+      "al" : {
+        "id" : 0,
+        "name" : ""
+      },
+      "alia" : [
+
+      ],
+      "ar" : [
+        {
+          "id" : -49970518719580064,
+          "name" : "某人"
+        }
+      ],
+      "dt" : 200000,
+      "fee" : 0,
+      "id" : -11556169467580238,
+      "mv" : 0,
+      "name" : "云盘歌曲",
+      "no" : 0,
+      "pc" : {
+
+      },
+      "platformSong" : {
+        "album" : "",
+        "artists" : "某人",
+        "duration" : 200,
+        "fee" : 0,
+        "id" : 1,
+        "kugouCloud" : {
+          "audioID" : "a-1",
+          "byteCount" : 4000000,
+          "fileID" : "f-1",
+          "name" : "云盘歌曲.mp3",
+          "ownerID" : "1001"
+        },
+        "kugouHash" : "AABBCCDDEEFF00112233445566778899",
+        "name" : "云盘歌曲",
+        "source" : "kugou"
+      },
+      "tns" : [
+
+      ]
+    },
+    "netease" : {
+      "al" : {
+        "id" : 0,
+        "name" : "叶惠美",
+        "picUrl" : "https:\/\/p1.music.126.net\/x.jpg"
+      },
+      "alia" : [
+
+      ],
+      "ar" : [
+        {
+          "id" : 0,
+          "name" : "周杰伦"
+        }
+      ],
+      "dt" : 269600,
+      "fee" : 1,
+      "id" : 186016,
+      "mv" : 0,
+      "name" : "晴天",
+      "no" : 0,
+      "platformSong" : {
+        "album" : "叶惠美",
+        "artists" : "周杰伦",
+        "coverURL" : "https:\/\/p1.music.126.net\/x.jpg",
+        "duration" : 269.60000000000002,
+        "fee" : 1,
+        "id" : 186016,
+        "name" : "晴天",
+        "source" : "netease"
+      },
+      "tns" : [
+
+      ]
+    },
+    "qishui" : {
+      "al" : {
+        "id" : -67562072793422577,
+        "name" : "汽水专辑",
+        "picUrl" : ""
+      },
+      "alia" : [
+
+      ],
+      "ar" : [
+        {
+          "id" : -30228370048387132,
+          "name" : "汽水歌手"
+        }
+      ],
+      "dt" : 180500,
+      "fee" : 0,
+      "id" : -2823206820858276,
+      "mv" : 0,
+      "name" : "汽水歌曲",
+      "no" : 0,
+      "platformSong" : {
+        "album" : "汽水专辑",
+        "artists" : "汽水歌手",
+        "duration" : 180.5,
+        "fee" : 0,
+        "id" : 2,
+        "name" : "汽水歌曲",
+        "qishui" : {
+          "albumID" : "7300000000000000002",
+          "artists" : [
+            {
+              "coverURL" : "https:\/\/example.com\/a.jpg",
+              "id" : "6812345",
+              "name" : "汽水歌手",
+              "source" : "qishui"
+            }
+          ],
+          "trackID" : "7300000000000000001"
+        },
+        "source" : "qishui"
+      },
+      "tns" : [
+
+      ]
+    },
+    "qq" : {
+      "al" : {
+        "id" : -45447296905722254,
+        "name" : "叶惠美",
+        "picUrl" : "https:\/\/y.gtimg.cn\/x.jpg"
+      },
+      "alia" : [
+
+      ],
+      "ar" : [
+        {
+          "id" : -55002669979670317,
+          "name" : "周杰伦"
+        }
+      ],
+      "dt" : 269000,
+      "fee" : 1,
+      "id" : -48812715744570383,
+      "mv" : 0,
+      "name" : "晴天",
+      "no" : 0,
+      "platformSong" : {
+        "album" : "叶惠美",
+        "artists" : "周杰伦",
+        "coverURL" : "https:\/\/y.gtimg.cn\/x.jpg",
+        "duration" : 269,
+        "fee" : 8,
+        "id" : 97773,
+        "name" : "晴天",
+        "qqAlbumMID" : "0024bjiL2aocxT",
+        "qqArtistReferences" : [
+          {
+            "id" : "0025NhlN2yWrP4",
+            "name" : "周杰伦",
+            "source" : "qq"
+          }
+        ],
+        "qqMediaMid" : "002Wrf0E3ynzO3",
+        "qqMid" : "0039MnYb0qxYhV",
+        "source" : "qq"
+      },
+      "tns" : [
+
+      ]
+    }
+  }
+}

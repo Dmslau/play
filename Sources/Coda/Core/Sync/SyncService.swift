@@ -9,14 +9,22 @@ import Foundation
 
 @MainActor
 final class SyncService: ObservableObject {
-    static let shared = SyncService(defaults: .standard)
+    static let shared = SyncService(defaults: .standard, accounts: .accounts { .shared }, plugins: .plugins { .shared })
 
     @Published private(set) var enabled: Bool
     @Published private(set) var sessions: [SyncRecord<PlaybackCheckpoint>] = []
-    @Published private(set) var logins: [SyncRecord<SyncedLogin>] = []
-    @Published private(set) var errorMessage: String?
+    @Published private(set) var errorMessage: String? {
+        didSet { if let errorMessage, errorMessage != oldValue { RunLog.error(.sync, "同步出错：\(errorMessage)") } }
+    }
     @Published private(set) var connected = false
-    @Published private(set) var importingLogin = false
+    enum ManualActivity { case upload, sync }
+    @Published private(set) var manualActivity: ManualActivity?
+    @Published private(set) var lastSyncedAt: Date?
+    /// What this device takes part in, chosen per device.
+    @Published private(set) var includesAccounts: Bool
+    @Published private(set) var includesPlugins: Bool
+    /// The connected folder's name: every device has to be in the same one.
+    @Published private(set) var directoryName: String?
     @Published private(set) var resumingDeviceID: UUID?
 
     private let repository = SyncRepository()
@@ -28,7 +36,8 @@ final class SyncService: ObservableObject {
     private let periodicRefreshSleep: @Sendable () async throws -> Void
     private let deviceName: String
     private let preferencesSync: PreferencesSync
-    private let loginSync: LoginSync
+    private let accountSync: CollectionSync<SyncedAccount>
+    private let pluginSync: CollectionSync<SyncedPlugin>
     private var lastPublishedPlayback: PlaybackSession?
     private var hasPublishedPlayback = false
     private var subscriptions: Set<AnyCancellable> = []
@@ -55,10 +64,15 @@ final class SyncService: ObservableObject {
         static let enabled = "sync.enabled"
         static let bookmark = "sync.directoryBookmark"
         static let identity = "sync.iCloudIdentity"
+        static let lastSynced = "sync.lastSyncedAt"
+        static let includesAccounts = "sync.includesAccounts"
+        static let includesPlugins = "sync.includesPlugins"
     }
 
     init(
         defaults: UserDefaults,
+        accounts: SyncSource<SyncedAccount> = .empty,
+        plugins: SyncSource<SyncedPlugin> = .empty,
         deviceIdentity: @escaping @Sendable () async throws -> UUID = {
             try await SyncDeviceIdentity.load()
         },
@@ -69,7 +83,11 @@ final class SyncService: ObservableObject {
             try await Task.sleep(for: .seconds(20))
         }) {
         self.defaults = defaults
-        loginSync = LoginSync()
+        accountSync = CollectionSync(domain: .accounts, source: accounts, defaults: defaults)
+        pluginSync = CollectionSync(domain: .plugins, source: plugins, defaults: defaults)
+        includesAccounts = defaults.object(forKey: Keys.includesAccounts) as? Bool ?? true
+        includesPlugins = defaults.object(forKey: Keys.includesPlugins) as? Bool ?? true
+        lastSyncedAt = defaults.object(forKey: Keys.lastSynced) as? Date
         self.deviceIdentity = deviceIdentity
         self.playbackContext = playbackContext
         self.periodicRefreshSleep = periodicRefreshSleep
@@ -110,12 +128,7 @@ final class SyncService: ObservableObject {
             player.$repeatMode.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
             player.$isFMMode.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
         ]
-        #if os(macOS)
-            playbackChanges.append(player.$queueOrder.removeDuplicates().map { _ in () }.eraseToAnyPublisher())
-            playbackChanges.append(player.$autoMixQueue.map { _ in () }.eraseToAnyPublisher())
-        #else
             playbackChanges.append(player.$shuffleEnabled.removeDuplicates().map { _ in () }.eraseToAnyPublisher())
-        #endif
         let account = AccountStore.shared
         Publishers.MergeMany(playbackChanges).sink { [weak self] in
             self?.scheduleSync(SyncRequest(publicationDomains: [.playback]))
@@ -131,7 +144,22 @@ final class SyncService: ObservableObject {
             account.$profile.map { _ in () }.eraseToAnyPublisher(),
             account.$isBootstrapped.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
         ]).sink { [weak self] in
-            self?.scheduleSync(SyncRequest(publicationDomains: [.login, .playback]))
+            self?.scheduleSync(SyncRequest(publicationDomains: [.playback]))
+        }.store(in: &subscriptions)
+        MusicAccountManager.shared.$accounts.dropFirst().sink { [weak self] _ in
+            self?.scheduleSync(SyncRequest(publicationDomains: [.accounts]))
+        }.store(in: &subscriptions)
+        // Accounts received before the app finished starting wait for this.
+        account.$isBootstrapped.removeDuplicates().filter { $0 }.sink { [weak self] _ in
+            self?.scheduleSync(SyncRequest(refreshDomains: [.accounts]))
+        }.store(in: &subscriptions)
+        let plugins = PluginManager.shared
+        Publishers.MergeMany([
+            plugins.$plugins.map { _ in () }.eraseToAnyPublisher(),
+            plugins.$states.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
+            plugins.$indexes.map { _ in () }.eraseToAnyPublisher(),
+        ]).dropFirst(3).sink { [weak self] in
+            self?.scheduleSync(SyncRequest(publicationDomains: [.plugins]))
         }.store(in: &subscriptions)
         guard enabled else { return }
         if await disconnectChangedIdentity() { return }
@@ -190,6 +218,7 @@ final class SyncService: ObservableObject {
 
     @discardableResult
     func disable() async -> Bool {
+        if enabled { RunLog.info(.sync, "关闭同步") }
         let previousConnectionID = invalidateConnection()
         let disabledConnectionID = connectionID
         enabled = false
@@ -214,10 +243,11 @@ final class SyncService: ObservableObject {
         resumeRequestID = UUID()
         resumingDeviceID = nil
         sessions = []
-        logins = []
+        directoryName = nil
         revisionClock = nil
         preferencesSync.resetConnection()
-        loginSync.resetConnection()
+        accountSync.resetConnection()
+        pluginSync.resetConnection()
         lastPublishedPlayback = nil
         hasPublishedPlayback = false
         errorMessage = nil
@@ -230,9 +260,14 @@ final class SyncService: ObservableObject {
         guard self.connectionID == connectionID else { throw CancellationError() }
         try rememberIdentity()
         connected = true
+        RunLog.info(.sync, "已连接同步文件夹")
         enabled = true
         defaults.set(true, forKey: Keys.enabled)
         updatePeriodicRefreshTask(isPlaying: PlayerService.shared.isPlaying)
+        directoryName = await repository.directoryName
+        if let deviceID = revisionClock?.deviceID {
+            await repository.removeRetiredLogin(deviceID: deviceID, connectionID: connectionID)
+        }
         await observeDirectory()
         guard self.connectionID == connectionID, enabled else { throw CancellationError() }
         await synchronizeNow()
@@ -246,15 +281,9 @@ final class SyncService: ObservableObject {
         await synchronizeNow()
     }
 
-    /// Revoke unless another device still offers this account: its session
-    /// may be in use there. The last device out revokes.
-    func shouldRevokeLoginSession(accountID: Int?) -> Bool {
-        guard enabled, let accountID, let revisionClock else { return true }
-        return !loginSync.isAccountSharedElsewhere(accountID: accountID, deviceID: revisionClock.deviceID)
-    }
-
     func resume(_ record: SyncRecord<PlaybackCheckpoint>) async throws {
         guard enabled, connected else { throw SyncError.unavailable }
+        RunLog.info(.sync, "接续其他设备的播放")
         guard let checkpoint = record.payload else { throw SyncError.invalidRecord }
         guard let accountID = AccountStore.shared.authenticatedAccountID,
             checkpoint.accountID == accountID
@@ -280,31 +309,79 @@ final class SyncService: ObservableObject {
         try PlayerService.shared.resume(session)
     }
 
-    @discardableResult
-    func importLogin(_ record: SyncRecord<SyncedLogin>) async throws -> Bool {
-        guard !importingLogin else { return false }
-        let connection = connectionID
-        importingLogin = true
-        defer { importingLogin = false }
-        guard let login = record.payload else { throw SyncError.invalidRecord }
-        // A withdrawn or disconnected offer is stale, not locked.
-        guard enabled, connected, connectionID == connection,
-              logins.contains(where: { $0.revision == record.revision }) else { throw CancellationError() }
-        try login.validate()
-        try await AccountStore.shared.importLogin(
-            accountID: login.accountID, cookies: login.cookies,
-            authorization: {
-                self.enabled && self.connected && self.connectionID == connection
-                    && AccountStore.shared.isBootstrapped && AccountStore.shared.authenticatedAccountID == nil
-                    && self.logins.contains { $0.revision == record.revision }
-            })
-        try Task.checkCancellation()
-        guard enabled, connected, connection == connectionID,
-            AccountStore.shared.authenticatedAccountID == login.accountID
-        else { throw CancellationError() }
-        await synchronizeNow(refreshing: [.login], publishing: [.login, .playback])
-        await AccountStore.shared.refreshLibrary()
-        return AccountStore.shared.authenticatedAccountID == login.accountID
+    /// The user signed out or uninstalled something here; the other devices
+    /// follow. Kept until published, also while the folder is unavailable.
+    func recordRemoval(_ id: String, from domain: SyncRepository.Domain) {
+        guard enabled else { return }
+        switch domain {
+        case .accounts:
+            guard includesAccounts else { return }
+            accountSync.recordRemoval(id)
+        case .plugins:
+            guard includesPlugins else { return }
+            pluginSync.recordRemoval(id)
+        case .playback, .preferences: return
+        }
+        scheduleSync(SyncRequest(publicationDomains: [domain]))
+    }
+
+    /// Turning one off only stops this device: it keeps its accounts or
+    /// plugins, and so do the others.
+    func setIncludesAccounts(_ included: Bool) {
+        guard included != includesAccounts else { return }
+        includesAccounts = included
+        defaults.set(included, forKey: Keys.includesAccounts)
+        RunLog.info(.sync, included ? "开启账号同步" : "关闭账号同步")
+        scheduleSync(SyncRequest(refreshDomains: [.accounts], publicationDomains: [.accounts]))
+    }
+
+    func setIncludesPlugins(_ included: Bool) {
+        guard included != includesPlugins else { return }
+        includesPlugins = included
+        defaults.set(included, forKey: Keys.includesPlugins)
+        RunLog.info(.sync, included ? "开启插件同步" : "关闭插件同步")
+        scheduleSync(SyncRequest(refreshDomains: [.plugins], publicationDomains: [.plugins]))
+    }
+
+    /// Writes everything this device has to the folder again, changed or not.
+    /// Only this device's own records are written, so nothing newer from
+    /// another device is lost.
+    func uploadNow() async -> Bool {
+        await runManually(.upload) {
+            lastPublishedPlayback = nil
+            preferencesSync.forcePublication()
+            pluginSync.forcePublication()
+            accountSync.forcePublication()
+            await synchronizeNow(refreshing: [])
+        }
+    }
+
+    /// Takes in what the other devices published, then publishes this one's changes.
+    func syncNow() async -> Bool {
+        await runManually(.sync) {
+            pluginSync.retryRejected()
+            accountSync.retryRejected()
+            await synchronizeNow()
+        }
+    }
+
+    private func runManually(_ activity: ManualActivity, _ work: () async -> Void) async -> Bool {
+        guard enabled, connected, manualActivity == nil else { return false }
+        manualActivity = activity
+        defer { manualActivity = nil }
+        RunLog.info(.sync, activity == .upload ? "手动上传" : "手动同步")
+        await work()
+        guard enabled, connected, errorMessage == nil else { return false }
+        recordSuccess(always: true)
+        return true
+    }
+
+    /// At most once a minute for automatic rounds: views observe this.
+    private func recordSuccess(always: Bool) {
+        let now = Date()
+        if !always, let lastSyncedAt, now.timeIntervalSince(lastSyncedAt) < 60 { return }
+        lastSyncedAt = now
+        defaults.set(now, forKey: Keys.lastSynced)
     }
 
     /// Refreshes may merge and publish domain state. Bypasses the coalescing window
@@ -382,21 +459,23 @@ final class SyncService: ObservableObject {
                     try await synchronizePlayback(
                         refreshing: request.refreshDomains.contains(domain),
                         publishing: request.publicationDomains.contains(domain), connectionID: connectionID, clock: clock)
-                case .login:
-                    if request.refreshDomains.contains(domain) {
-                        try await loginSync.read(repository: repository, connectionID: connectionID, clock: clock)
-                        try Task.checkCancellation()
-                    }
-                    let incomingLogins = try await loginSync.publish(
+                case .plugins where !includesPlugins:
+                    try await pluginSync.withdraw(repository: repository, connectionID: connectionID, clock: clock)
+                case .accounts where !includesAccounts:
+                    try await accountSync.withdraw(repository: repository, connectionID: connectionID, clock: clock)
+                case .plugins:
+                    try await pluginSync.synchronize(
+                        reading: request.refreshDomains.contains(domain),
                         repository: repository, connectionID: connectionID, clock: clock)
-                    try Task.checkCancellation()
-                    if !logins.elementsEqual(incomingLogins, by: { $0.revision == $1.revision }) { logins = incomingLogins }
+                case .accounts:
+                    try await accountSync.synchronize(
+                        reading: request.refreshDomains.contains(domain),
+                        repository: repository, connectionID: connectionID, clock: clock)
                 }
             } catch {
                 guard enabled, connectionID == self.connectionID else { return SyncRequest() }
                 retryRequest.refreshDomains.insert(domain)
                 retryRequest.publicationDomains.insert(domain)
-                if domain == .login, !logins.isEmpty { logins = [] }
                 failures.append(error)
             }
         }
@@ -413,6 +492,7 @@ final class SyncService: ObservableObject {
             return SyncRequest()
         }
         if errorMessage != message { errorMessage = message }
+        if failures.isEmpty, request.refreshDomains.count == SyncRepository.Domain.allCases.count { recordSuccess(always: false) }
         return retryRequest
     }
 
@@ -484,7 +564,9 @@ final class SyncService: ObservableObject {
                     self.foreground || PlayerService.shared.isPlaying
                 else { return }
                 let affectedDomains: Set<SyncRepository.Domain>
-                if url.lastPathComponent == "Queues" || url.deletingLastPathComponent().lastPathComponent == "Queues" {
+                if url.lastPathComponent == "Packages" || url.deletingLastPathComponent().lastPathComponent == "Packages" {
+                    affectedDomains = [.plugins]
+                } else if url.lastPathComponent == "Queues" || url.deletingLastPathComponent().lastPathComponent == "Queues" {
                     affectedDomains = [.playback]
                 } else if let domain = SyncRepository.Domain(rawValue: url.deletingPathExtension().lastPathComponent) {
                     affectedDomains = [domain]

@@ -1,8 +1,6 @@
 import SwiftUI
 import CodaCore
 
-import os.log
-
 @main
 struct CodaIOSApp: App {
     @UIApplicationDelegateAdaptor(DownloadAppDelegate.self) private var downloadDelegate
@@ -16,8 +14,11 @@ struct CodaIOSApp: App {
 final class DownloadAppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        RunLog.recordLaunch()
+        PerformanceMonitor.shared.start()
         ShakeOrientationController.shared.activate()
-        CustomSourceStore.shared.checkAndUpdateOnLaunch()
+        // 已订阅的 GitHub 音源仓库每天最多自动更新一次。
+        Task { @MainActor in CustomSourceStore.shared.checkAndUpdateOnLaunch() }
         return true
     }
 

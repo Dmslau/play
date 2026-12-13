@@ -22,7 +22,7 @@ struct LibraryStackIcon: View {
     private static let renderScale: CGFloat = 3
 
     /// The glyph rasterized once in black; tinted at display time.
-    @MainActor private static let templateImage: CGImage = {
+    @MainActor static let templateImage: CGImage = {
         let renderer = ImageRenderer(content: GlyphShape().fill(Color.black)
             .frame(width: renderSize, height: renderSize))
         renderer.scale = renderScale

@@ -5,13 +5,13 @@ import Testing
 @Suite("Search refresh safety")
 @MainActor
 struct SearchRefreshTests {
-    private func result(id: Int) throws -> NeteaseAPI.SearchResult {
-        try JSONDecoder().decode(NeteaseAPI.SearchResult.self,
+    private func result(id: Int) throws -> SearchPage {
+        try JSONDecoder().decode(SearchPage.self,
             from: Data("{\"songs\":[{\"id\":\(id),\"name\":\"song\"}]}".utf8))
     }
 
     @Test func olderQueryCannotOverwriteNewerResults() async throws {
-        var pending: CheckedContinuation<NeteaseAPI.SearchResult, Error>?
+        var pending: CheckedContinuation<SearchPage, Error>?
         let fresh = try result(id: 2)
         let model = SearchViewModel(query: "old") { query, _, _, _ in
             if query == "old" { return try await withCheckedThrowingContinuation { pending = $0 } }
@@ -55,10 +55,10 @@ struct SearchRefreshTests {
         #expect(model.songs.first?.id == 100)
     }
 
-    private func page(_ ids: [Int], total: Int? = nil) throws -> NeteaseAPI.SearchResult {
+    private func page(_ ids: [Int], total: Int? = nil) throws -> SearchPage {
         var json: [String: Any] = ["songs": ids.map { ["id": $0, "name": "song"] }]
         if let total { json["songCount"] = total }
-        return try JSONDecoder().decode(NeteaseAPI.SearchResult.self,
+        return try JSONDecoder().decode(SearchPage.self,
             from: JSONSerialization.data(withJSONObject: json))
     }
 
@@ -86,7 +86,7 @@ struct SearchRefreshTests {
     }
 
     @Test func oldPageCannotAppendAfterQueryChanges() async throws {
-        var pending: CheckedContinuation<NeteaseAPI.SearchResult, Error>?
+        var pending: CheckedContinuation<SearchPage, Error>?
         let first = try page(Array(1...100))
         let fresh = try page([999])
         let model = SearchViewModel(query: "old") { query, _, _, offset in
@@ -129,9 +129,9 @@ struct SearchRefreshTests {
         #expect(model.songPageError == nil)
     }
 
-    private func cardPage(_ ids: [Int], total: Int) throws -> NeteaseAPI.SearchResult {
+    private func cardPage(_ ids: [Int], total: Int) throws -> SearchPage {
         let entries = ids.map { ["id": $0, "name": "card"] as [String: Any] }
-        return try JSONDecoder().decode(NeteaseAPI.SearchResult.self,
+        return try JSONDecoder().decode(SearchPage.self,
             from: JSONSerialization.data(withJSONObject: [
                 "artists": entries, "albums": entries, "playlists": entries,
                 "artistCount": total, "albumCount": total, "playlistCount": total
@@ -165,7 +165,7 @@ struct SearchRefreshTests {
     @Test func oldCardPageCannotAppendAfterQueryChanges() async throws {
         let first = try cardPage(Array(1...10), total: 20)
         let fresh = try cardPage([999], total: 1)
-        var pending: CheckedContinuation<NeteaseAPI.SearchResult, Error>?
+        var pending: CheckedContinuation<SearchPage, Error>?
         let model = SearchViewModel(query: "old") { query, _, _, offset in
             if query == "new" { return fresh }
             if offset == 0 { return first }

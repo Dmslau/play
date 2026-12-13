@@ -45,6 +45,8 @@ enum Theme {
         static let large: CGFloat = 12
         /// Playlist and album covers, matching the home radar cards.
         static let cover: CGFloat = 22
+        /// Small square artist portraits (shelves, grids, report tiles).
+        static let artist: CGFloat = 12
         static let panel: CGFloat = 20
     }
 
@@ -193,6 +195,22 @@ enum AppAnimation {
         static var timing: CAMediaTimingFunction { CAMediaTimingFunction(controlPoints: 0.32, 0.72, 0, 1) }
     }
 
+    /// 界面切换：Mac 上分区切换、Cover Flow 进出与换行一律原地淡入淡出，不左右推入；
+    /// iPhone / iPad 仍沿用 `PageSlide`。SwiftUI 与 Core Animation 两边共用同一时长和曲线。
+    enum PageSwitch {
+        #if os(macOS)
+        static let fades = true
+        static let duration: Double = 0.28
+        static var animation: Animation { .easeInOut(duration: duration) }
+        static var timing: CAMediaTimingFunction { CAMediaTimingFunction(name: .easeInEaseOut) }
+        #else
+        static let fades = false
+        static let duration: Double = PageSlide.duration
+        static var animation: Animation { PageSlide.animation }
+        static var timing: CAMediaTimingFunction { PageSlide.timing }
+        #endif
+    }
+
     static let staggerDelay = 0.04
     static let maxStaggerDelay = 0.4
 
@@ -226,6 +244,41 @@ extension View {
     /// Native glass on new systems, with the same fallback recipe across devices.
     func compatGlass(interactive: Bool = false, in shape: some Shape) -> some View {
         modifier(CompatibleGlassSurface(shape: shape, interactive: interactive))
+    }
+
+    /// Associates a glass control with a morphing identity on OS 26+.
+    @ViewBuilder
+    func compatGlassEffectID<ID: Hashable & Sendable>(_ id: ID, in namespace: Namespace.ID) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, macOS 26.0, *) {
+            glassEffectID(id, in: namespace)
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
+    }
+}
+
+/// Groups nearby floating glass controls so OS 26+ renders shared Liquid Glass
+/// optics and morphing transitions, while older systems pass content through.
+struct CompatGlassGroup<Content: View>: View {
+    var spacing: CGFloat = 10
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, macOS 26.0, *) {
+            GlassEffectContainer(spacing: spacing) {
+                content()
+            }
+        } else {
+            content()
+        }
+        #else
+        content()
+        #endif
     }
 }
 

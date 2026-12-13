@@ -16,8 +16,6 @@ final class CollectionsPage: ObservableObject {
     @Published var platform: MusicProvider?
     /// Not observed: it changes with every cover that passes.
     var focusedAlbum: String?
-    /// iPad and Mac switch by hand; the phone follows its orientation.
-    @Published var showsFlow = false
 
     /// A platform shows its own version of a merged result.
     func filtered<Item>(_ items: [CollectedItem<Item>]) -> [CollectedItem<Item>] {
@@ -50,7 +48,7 @@ struct CollectionsView: View {
     @ObservedObject private var page = CollectionsPage.shared
     @ObservedObject private var collections = AggregateCollections.shared
     @ObservedObject private var mode = AggregateMode.shared
-    @EnvironmentObject private var account: AccountStore
+    @EnvironmentObject private var settings: SettingsManager
     @Environment(\.openDestination) private var openDestination
     #if os(iOS)
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -76,12 +74,9 @@ struct CollectionsView: View {
     private var artists: [CollectedItem<ArtistSummary>] { page.filtered(collections.artists) }
     private var isEmpty: Bool { collections.albums.isEmpty && collections.artists.isEmpty }
     private var isLoading: Bool { isEmpty && (!hasLoaded || !collections.loadingProviders.isEmpty) }
-    private var showsFlow: Bool { !isPhone && page.showsFlow && page.tab == .albums && !albums.isEmpty }
 
     var body: some View {
-        Group {
-            if showsFlow { flow } else { wall }
-        }
+        wall
         .background(trackLayout.background)
         .musicLibraryNavigationTitle(String(localized: "我的收藏"), enabled: false)
         #if os(iOS)
@@ -97,29 +92,6 @@ struct CollectionsView: View {
 
     private func dropMissingPlatform() {
         if let platform = page.platform, !mode.providers.contains(platform) { page.platform = nil }
-    }
-
-    // MARK: - Cover Flow (iPad, Mac)
-
-    private var flow: some View {
-        VStack(spacing: Theme.Spacing.component) {
-            controls
-            CoverFlowView(items: page.flowItems(collections.albums), initial: page.focusedAlbum,
-                          onFocus: { page.focusedAlbum = $0 },
-                          onPlay: { CoverFlowPlayback.shared.play($0.target) }) { open($0.id) }
-                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.panel, style: .continuous))
-                .padding(.horizontal, Theme.Layout.contentInset)
-                .padding(.bottom, flowBottomClearance)
-        }
-        .padding(.top, Theme.Spacing.component)
-    }
-
-    private var flowBottomClearance: CGFloat {
-        #if os(macOS)
-        Theme.Layout.playerChromeClearance + Theme.Spacing.component
-        #else
-        Theme.Spacing.component
-        #endif
     }
 
     // MARK: - Wall
@@ -139,6 +111,9 @@ struct CollectionsView: View {
             .contentCrossfade(on: page.tab)
             .onChange(of: isLandscapePhone) { landscape in
                 if !landscape { reveal(scroll) }
+            }
+            .onChange(of: settings.wideCoverFlowEnabled) { enabled in
+                if !enabled { reveal(scroll) }
             }
             .onAppear {
                 if !isPhone { reveal(scroll) }
@@ -168,21 +143,6 @@ struct CollectionsView: View {
                     .font(Theme.Typography.secondary)
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
-                if !isPhone, page.tab == .albums, !albums.isEmpty {
-                    Button { page.showsFlow.toggle() } label: {
-                        Image(systemName: page.showsFlow ? "square.grid.2x2" : "rectangle.stack")
-                            .font(.body.weight(.medium))
-                            .frame(width: 36, height: 36)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.pressable)
-                    .foregroundStyle(Theme.accent)
-                    .accessibilityLabel(page.showsFlow ? "专辑墙" : "封面流")
-                    .accessibilityIdentifier("collectionFlowToggle")
-                    #if os(macOS)
-                    .help(page.showsFlow ? "专辑墙" : "封面流")
-                    #endif
-                }
             }
             if mode.providers.count > 1 { platformFilter }
         }
@@ -220,7 +180,7 @@ struct CollectionsView: View {
     @ViewBuilder
     private var content: some View {
         if isLoading {
-            MusicLibraryCardLoadingView(circularCover: page.tab == .artists)
+            MusicLibraryCardLoadingView()
         } else {
             switch page.tab {
             case .albums:
@@ -374,7 +334,7 @@ struct LibrarySectionView: View {
         ScenePreservingScrollView {
             VStack(spacing: Theme.Spacing.section) {
                 if isLoading && isEmpty {
-                    MusicLibraryCardLoadingView(circularCover: section == .artists)
+                    MusicLibraryCardLoadingView()
                 } else if let error = account.sublistsError, isEmpty,
                           section == .albums || section == .artists {
                     ErrorStateView(message: error) { Task { await refresh(force: true) } }
@@ -387,7 +347,8 @@ struct LibrarySectionView: View {
                         case .createdPlaylists, .subscribedPlaylists:
                             ForEach(playlists) { playlist in
                                 NavigationLink(value: Destination.playlist(playlist.id)) {
-                                    PlaylistCoverCard(playlist: playlist, subtitle: "\(playlist.trackCount) 首")
+                                    PlaylistCoverCard(playlist: playlist, badge: account.provider,
+                                                      badgeLabel: String(localized: "\(playlist.trackCount) 首"))
                                 }.buttonStyle(.interactiveCard)
                             }
                         case .albums:

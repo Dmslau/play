@@ -3,7 +3,7 @@ import SwiftUI
 /// Full disclaimer text. Bump `version` whenever the terms change in substance:
 /// every user is asked to accept again on next launch.
 enum Disclaimer {
-    static let version = 3
+    static let version = 5
     static let acceptedVersionKey = "disclaimer.acceptedVersion"
 
     struct Clause: Identifiable {
@@ -12,29 +12,21 @@ enum Disclaimer {
         let body: String
     }
 
-    static let summary = "使用 Coda 前，请仔细阅读以下条款。点按“同意并继续”即表示你已阅读、理解并接受全部内容。"
+    static let summary = "使用 Coda 前请阅读以下条款，点按“同意并继续”即表示接受。"
 
     static let clauses: [Clause] = [
         Clause(id: 1, title: "软件性质",
-               body: "Coda 是开源的非官方第三方音乐客户端，与网易云音乐、QQ 音乐、酷狗音乐、汽水音乐及其关联公司均无隶属、合作、授权或背书关系。上述名称与商标归各自权利人所有，仅用于说明兼容的服务。"),
-        Clause(id: 2, title: "内容与版权",
-               body: "Coda 不存储、上传或分发任何音频内容。歌曲、歌词、封面、评论等均由你登录的音乐平台实时提供，版权归原权利人所有。请支持正版音乐，通过平台会员获取相应权益。"),
-        Clause(id: 3, title: "第三方音源",
-               body: "当前平台无法播放某首歌时，Coda 会从其他音乐平台匹配同一首歌播放，并使用你在这些平台保存的账号；你也可以自行导入第三方音源脚本。Coda 不内置、不提供也不推荐任何第三方音源，导入的脚本及其访问的服务不由 Coda 控制，其可用性、准确性与合法性均无法保证，由你自行选择并承担责任，请遵守所在地法律法规。"),
-        Clause(id: 4, title: "账号风险",
-               body: "Coda 通过非官方接口访问平台服务，可能不符合相关平台的用户协议。由此可能导致登录失效、功能受限，甚至账号被限制或封禁，相关风险由你自行承担。请勿用于批量、自动化或其他异常访问。"),
-        Clause(id: 5, title: "数据与隐私",
-               body: "Coda 不设服务器，不收集个人信息或使用数据。登录凭证仅保存在本机钥匙串中，只用于向对应平台发送请求。“导出登录数据”生成的内容包含凭证，请勿分享给他人。检查更新时会访问 GitHub。"),
-        Clause(id: 6, title: "下载与缓存",
-               body: "下载和缓存的内容仅供你在本机离线收听，不得传播、分享或用于商业用途。会员到期或版权变更后，请删除相应内容。"),
-        Clause(id: 7, title: "用途与许可",
-               body: "本项目以个人学习、研究与交流为目的开发。请勿将本软件用于违反法律法规或侵犯他人合法权益的用途；通过本软件获取的音频、歌词、封面等内容不得用于商业用途或二次传播。本软件以 GNU AGPL v3.0 许可证发布，使用、修改与分发须遵守该许可证。"),
-        Clause(id: 8, title: "无担保与责任限制",
-               body: "本软件按“现状”提供，不保证持续可用、没有错误或适合特定用途。在法律允许的范围内，开发者不对因使用或无法使用本软件造成的任何直接或间接损失承担责任，包括但不限于账号封禁、数据丢失或设备问题。"),
-        Clause(id: 9, title: "权利通知",
-               body: "如果你认为本项目侵犯了你的合法权益，请通过 GitHub Issues 联系开发者，核实后将及时处理。"),
-        Clause(id: 10, title: "条款变更",
-               body: "本声明可能随版本更新而修订，修订后会再次请求你确认。如不同意本声明的任何内容，请停止使用并删除本软件。"),
+               body: "Coda 是开源的第三方音乐播放器，本身不提供任何音乐内容。"),
+        Clause(id: 2, title: "插件与音源",
+               body: "插件和音源脚本来自第三方，会联网并可能使用你的账号信息，请只使用你信任的来源。由此导致的账号受限等风险由你承担。"),
+        Clause(id: 3, title: "版权与用途",
+               body: "内容版权归原权利人所有，仅供个人学习交流，请勿传播或商用，请支持正版。"),
+        Clause(id: 4, title: "隐私",
+               body: "开发者不收集任何数据。登录信息保存在本机；开启账号同步后，也会存入你的 iCloud Drive。"),
+        Clause(id: 5, title: "免责",
+               body: "本软件按“现状”提供，在法律允许范围内，开发者不对使用造成的损失负责。本项目以 AGPL v3.0 发布。"),
+        Clause(id: 6, title: "其他",
+               body: "如有侵权请通过 GitHub Issues 联系。条款更新后需重新确认。"),
     ]
 }
 

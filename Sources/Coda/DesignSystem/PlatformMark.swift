@@ -1,3 +1,5 @@
+import CoreText
+import os
 import SwiftUI
 
 /// The platform's mark as a single-color line drawing, on a 24-point grid.
@@ -6,11 +8,44 @@ struct PlatformGlyph: Shape {
 
     func path(in rect: CGRect) -> Path {
         let scale = min(rect.width, rect.height) / 24
-        return Self.drawings[provider, default: Path()].applying(
+        return Self.drawing(for: provider).applying(
             CGAffineTransform(translationX: rect.midX - 12 * scale, y: rect.midY - 12 * scale).scaledBy(x: scale, y: scale))
     }
 
-    private static let drawings = Dictionary(uniqueKeysWithValues: MusicProvider.allCases.map { ($0, drawing(of: $0)) })
+    private static let drawings = Dictionary(uniqueKeysWithValues: MusicProvider.legacy.map { ($0, drawing(of: $0)) })
+    private static let parsedGlyphs = OSAllocatedUnfairLock<[String: Path]>(initialState: [:])
+
+    /// The plugin's own mark (`PlatformDescriptor.glyph`: a path, or one
+    /// character to draw in a ring), else the drawing Coda
+    /// keeps for a platform its data already names, else the first letter of
+    /// its short name in a ring.
+    static func drawing(for provider: MusicProvider) -> Path {
+        let descriptor = provider.descriptor
+        if let glyph = descriptor.glyph {
+            if let cached = parsedGlyphs.withLock({ $0[glyph] }) { return cached }
+            if let path = glyph.count == 1 ? letter(glyph) : Path(glyph), !path.isEmpty {
+                parsedGlyphs.withLock { $0[glyph] = path }
+                return path
+            }
+        }
+        if let drawing = drawings[provider] { return drawing }
+        return letter(descriptor.shortName.first.map(String.init) ?? "?")
+    }
+
+    private static func letter(_ text: String) -> Path {
+        var path = ring
+        // Helvetica has no Chinese, Japanese or Korean; take the system's font for those.
+        let helvetica = CTFontCreateWithName("Helvetica-Bold" as CFString, 12, nil)
+        let font = CTFontCreateForString(helvetica, text as CFString, CFRange(location: 0, length: text.utf16.count))
+        var characters = Array(text.utf16)
+        var glyphs = [CGGlyph](repeating: 0, count: characters.count)
+        guard !characters.isEmpty, CTFontGetGlyphsForCharacters(font, &characters, &glyphs, characters.count),
+              let outline = CTFontCreatePathForGlyph(font, glyphs[0], nil) else { return path }
+        let bounds = outline.boundingBoxOfPath
+        var flip = CGAffineTransform(translationX: 12 - bounds.midX, y: 12 + bounds.midY).scaledBy(x: 1, y: -1)
+        if let placed = outline.copy(using: &flip) { path.addPath(Path(placed)) }
+        return path
+    }
 
     private static func drawing(of provider: MusicProvider) -> Path {
         let line = StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round)
@@ -98,6 +133,7 @@ struct PlatformGlyph: Shape {
             glyph.line(9.5, 13.25)
             glyph.curve(9.5, 12.75, 9.9, 12.5, 10.3, 12.75)
             glyph.closeSubpath()
+        default: break
         }
         return glyph
     }

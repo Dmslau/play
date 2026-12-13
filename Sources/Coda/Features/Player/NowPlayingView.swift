@@ -140,7 +140,7 @@ struct NowPlayingView: View {
         .onChange(of: player.currentTrack?.id) { _ in
             if playlistTrack != nil { playlistTrack = player.currentTrack }
             iPadComments = iPadPanel == .comments
-                ? player.currentTrack.map { SongCommentsStore(trackID: $0.id) } : nil
+                ? player.currentTrack.map { SongCommentsStore(track: $0) } : nil
         }
         #if os(macOS)
         .onExitCommand {
@@ -323,7 +323,7 @@ struct NowPlayingView: View {
                 usesPortraitHeaderSizing: true,
                 movesMoreToDeviceRow: true,
                 showsMoreBesideFavorite: true,
-                metadataWidth: max(0, width - 72 - 12 - (player.currentTrack == nil ? 0 : 132 + 3 * Theme.Spacing.small)),
+                metadataWidth: max(0, width - 72 - 12 - (player.currentTrack == nil ? 0 : 88 + 2 * Theme.Spacing.small)),
                 onAddToPlaylist: togglePlaylistPanel
             )
             .frame(maxWidth: .infinity)
@@ -628,7 +628,7 @@ struct NowPlayingView: View {
     }
 
     private var portraitMetadataActionsWidth: CGFloat {
-        player.currentTrack == nil ? 0 : 132 + 3 * Theme.Spacing.small
+        player.currentTrack == nil ? 0 : 88 + 2 * Theme.Spacing.small
     }
 
     private var usesPortraitLyricsInterface: Bool {
@@ -682,8 +682,8 @@ struct NowPlayingView: View {
     }
 
     private func registerPortraitControlsActivity() {
-        // 自动隐藏已关闭时，不做任何事：既不自动隐藏，也不响应点击切换
-        guard settings.autoHideLyricsUI else { return }
+        // 用户关闭了自动隐藏：既不自动隐藏，也不响应点击切换
+        guard !settings.disablesLyricsUIAutoHide else { return }
         portraitControlsActivityGeneration &+= 1
         withAnimation(portraitInterfaceAnimation(duration: 0.34)) {
             portraitControlsCollapsed = false
@@ -691,17 +691,17 @@ struct NowPlayingView: View {
     }
 
     /// Restarts the 3s idle interval without revealing collapsed controls.
-    /// 自动隐藏已关闭时，不重启定时器。
+    /// 用户关闭了自动隐藏：不重启定时器。
     private func restartPortraitControlsIdleTimer() {
-        guard settings.autoHideLyricsUI else { return }
+        guard !settings.disablesLyricsUIAutoHide else { return }
         portraitControlsActivityGeneration &+= 1
     }
 
     /// A tap on blank lyric space toggles the controls. Hiding by hand also
     /// works while paused; VoiceOver keeps them visible.
-    /// 自动隐藏已关闭时，点击歌词空白也不做任何事。
+    /// 用户关闭了自动隐藏：点击歌词空白也不做任何事。
     private func togglePortraitControlsFromTap() {
-        guard settings.autoHideLyricsUI else { return }
+        guard !settings.disablesLyricsUIAutoHide else { return }
         guard !portraitControlsCollapsed, usesPortraitLyricsInterface, !playerVoiceOverEnabled,
               !portraitControlsInteractionActive else {
             registerPortraitControlsActivity()
@@ -714,7 +714,7 @@ struct NowPlayingView: View {
     }
 
     private func setPortraitControlsVisible(_ visible: Bool) {
-        guard settings.autoHideLyricsUI else { return }
+        guard !settings.disablesLyricsUIAutoHide else { return }
         if visible {
             registerPortraitControlsActivity()
         } else {
@@ -735,7 +735,7 @@ struct NowPlayingView: View {
             HStack(spacing: Theme.Spacing.small) {
                 iPadPanelButton("text.bubble", label: "歌曲评论", selected: iPadPanel == .comments && playlistTrack == nil) {
                     if let track = player.currentTrack, iPadComments?.trackID != track.id {
-                        iPadComments = SongCommentsStore(trackID: track.id)
+                        iPadComments = SongCommentsStore(track: track)
                     }
                     iPadPanel = iPadPanel == .comments && playlistTrack == nil ? .lyrics : .comments
                     playlistTrack = nil
@@ -994,7 +994,7 @@ struct NowPlayingView: View {
         HStack(spacing: Theme.Spacing.small) {
                 iPadPanelButton("text.bubble", label: "歌曲评论", selected: iPadPanel == .comments && playlistTrack == nil) {
                     if let track = player.currentTrack, iPadComments?.trackID != track.id {
-                        iPadComments = SongCommentsStore(trackID: track.id)
+                        iPadComments = SongCommentsStore(track: track)
                     }
                     iPadPanel = iPadPanel == .comments && playlistTrack == nil ? .lyrics : .comments
                     playlistTrack = nil
@@ -1253,14 +1253,16 @@ struct NowPlayingView: View {
     private func tappableArtwork(size: CGFloat, cornerRadius: CGFloat?) -> some View {
         Group {
             if let album = player.currentTrack?.album, album.id != 0, !album.name.isEmpty {
-                SwiftUI.Button(action: {
+                Button {
                     openTrackDestination(.album(album.id))
-                }, label: {
+                } label: {
                     artworkSurface(size: size, cornerRadius: cornerRadius)
-                })
+                }
                 .buttonStyle(.plain)
                 .noFocusRing()
                 .accessibilityLabel("打开专辑：\(album.name)")
+            } else {
+                artworkSurface(size: size, cornerRadius: cornerRadius)
             }
         }
     }
@@ -1479,9 +1481,6 @@ private struct NowPlayingTrackInfoRow: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
 
                     if let track = player.currentTrack {
-                        if movesMoreToDeviceRow {
-                            addToPlaylistButton(for: track)
-                        }
                         favoriteButton(for: track)
                         if !movesMoreToDeviceRow || showsMoreBesideFavorite {
                             NowPlayingTrackMoreMenu(track: track, onOpenDestination: onOpenDestination)
@@ -1522,35 +1521,15 @@ private struct NowPlayingTrackInfoRow: View {
         .accessibilityIdentifier("immersiveTrackMetadata")
     }
 
-    private func addToPlaylistButton(for track: Track) -> some View {
-        Button {
-            if let onAddToPlaylist { onAddToPlaylist() }
-            else { showAddToPlaylist = true }
-        } label: {
-            Image(track.provider.addToPlaylistIcon)
-                .renderingMode(.template)
-                .resizable()
-                .scaledToFit()
-                .frame(width: 22, height: 22)
-                .foregroundStyle(.white)
-                .frame(width: 44, height: 44)
-                .background {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(.white.opacity((playlistPanelSelected || showAddToPlaylist) ? 0.16 : 0))
-                        .padding(3)
-                }
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.pressable)
-        .accessibilityAddTraits((playlistPanelSelected || showAddToPlaylist) ? .isSelected : [])
-        .accessibilityLabel("添加到歌单")
-        .accessibilityValue(track.provider.name)
-        .accessibilityIdentifier("iPadAddToPlaylistButton")
-    }
-
+    /// 「收藏」 replaces the separate heart and add-to-playlist buttons; it
+    /// opens every playlist of the user's, 「我喜欢」 included.
     private func favoriteButton(for track: Track) -> some View {
-        PlayerFavoriteButton(trackID: track.id, size: 22, side: 44, tint: .white)
-            .accessibilityIdentifier("immersiveFavoriteButton")
+        PlayerFavoriteButton(
+            track: track, size: 22, side: 44, tint: .white,
+            isSelected: playlistPanelSelected || showAddToPlaylist,
+            onOpen: { if let onAddToPlaylist { onAddToPlaylist() } else { showAddToPlaylist = true } }
+        )
+        .accessibilityIdentifier("iPadAddToPlaylistButton")
     }
 }
 
@@ -1563,23 +1542,19 @@ struct NowPlayingTrackMoreMenu: View {
     var showsPlaybackControls = false
     var showsPlaybackPanels = false
     var usesPortraitStyle = true
+    var compactButtonSize: CGFloat? = nil
     var onAddToPlaylist: (() -> Void)? = nil
     var onOpenDestination: ((Destination) -> Void)? = nil
     @EnvironmentObject private var account: AccountStore
     @ObservedObject private var mode = AggregateMode.shared
 
-    @EnvironmentObject private var settings: SettingsManager
     #if os(macOS)
+    @EnvironmentObject private var settings: SettingsManager
     @State private var showsMorePopover = false
     #endif
 
     var body: some View {
-        menu.task(id: usesPortraitStyle && player.showNowPlaying ? track.id : nil) {
-            // Skipping through songs should not search for each of them.
-            guard player.showNowPlaying, usesPortraitStyle,
-                  (try? await Task.sleep(for: .seconds(1))) != nil else { return }
-            await PlaybackPlatforms.shared.prepare(track)
-        }
+        menu
     }
 
     @ViewBuilder
@@ -1637,10 +1612,13 @@ struct NowPlayingTrackMoreMenu: View {
     }
 
     private var moreButtonLabel: some View {
-        Image(systemName: "ellipsis")
-            .font(usesPortraitStyle ? .title3.weight(.semibold) : .system(size: 22, weight: .medium))
+        let side = compactButtonSize ?? (usesPortraitStyle ? 40 : 44)
+        return Image(systemName: "ellipsis")
+            .font(compactButtonSize != nil
+                  ? .system(size: 16.5, weight: .semibold)
+                  : (usesPortraitStyle ? .title3.weight(.semibold) : .system(size: 22, weight: .medium)))
             .foregroundStyle(tint)
-            .frame(width: usesPortraitStyle ? 40 : 44, height: usesPortraitStyle ? 40 : 44)
+            .frame(width: side, height: side)
             .contentShape(Circle())
     }
 
@@ -1659,18 +1637,15 @@ struct NowPlayingTrackMoreMenu: View {
             playbackControls
             Divider()
         }
-  PlaybackPlatformMenu(track: track)
-  LyricsSourceMenu()
-    playbackSourceButton
-    if showsLyricsAdjustment {
-        lyricsTimingControls
-    }
+        LyricsSourceMenu()
+        if showsLyricsAdjustment {
+            lyricsTimingControls
+        }
         #if os(iOS)
         Divider()
         SleepTimerMenu(player: player)
         #endif
         Divider()
-        
         if track.album.id != 0 {
             let album = track.album
             Button { onOpenDestination?(.album(album.id)) } label: {
@@ -1711,29 +1686,13 @@ struct NowPlayingTrackMoreMenu: View {
         #endif
 
         Divider()
-       PlaybackPlatformMenu(track: track)
-       LyricsSourceMenu()
+        LyricsSourceMenu()
         if showsLyricsAdjustment {
             lyricsTimingControls
         }
 
-       Divider()
-        playbackSourceButton
-       TrackDownloadActions(track: track, showsIcons: true)
-    }
-
-    // kxbuild-force-rebuild
-    private var playbackSourceButton: some View {
-        Button {
-            #if os(macOS)
-            showsMorePopover = false
-            #endif
-            MeteredDownloadCenter.shared.playbackSourceRequest = DownloadSourceRequest(track: track)
-        } label: {
-            Label("音源优选", systemImage: "slider.horizontal.3")
-        }
-        .disabled(player.currentTrack?.id != track.id)
-        .accessibilityIdentifier("playbackSourcePicker")
+        Divider()
+        TrackDownloadActions(track: track, showsIcons: true)
     }
 
     @ViewBuilder
@@ -1864,7 +1823,7 @@ struct NowPlayingTrackMoreMenu: View {
 
 
 #if os(macOS)
-private struct LyricsMoreMenuRowStyle: ButtonStyle {
+struct LyricsMoreMenuRowStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1903,6 +1862,8 @@ struct NowPlayingScrubber: View {
     @State private var dragTrackID: Int?
     @State private var cancelledDuringGesture = false
     @State private var tick: UInt = 0
+    /// The quality badge's drawn capsule in the row; `.null` when hidden.
+    @State private var qualityBadgeFrame: CGRect = .null
 
     private var updatesContinuously: Bool {
         player.isPlaying && !player.isBuffering && !isDragging
@@ -1924,6 +1885,20 @@ struct NowPlayingScrubber: View {
             let elapsed = position.isFinite ? max(position, 0) : clock.progress
             let fraction = duration.isFinite && duration > 0 ? min(elapsed / duration, 1) : 0
             scrubber(fraction: fraction, elapsed: elapsed, size: geo.size)
+                #if os(iOS)
+                // iOS 16: a finger's ~30pt contact radius on the quality badge
+                // reaches the seek bar right above it, so the touch lands on
+                // the slider (which ignores touches starting outside it) and
+                // the badge's Button never fires; a Pencil tap still works.
+                // This row is not on the badge's hit path, so when the badge
+                // takes the tap itself (Pencil, iOS 17+) this does not run.
+                // Only a tap whose point is on the drawn badge counts.
+                .contentShape(Rectangle())
+                .simultaneousGesture(SpatialTapGesture(coordinateSpace: .named(NowPlayingQualityControl.rowSpace)).onEnded { value in
+                    guard showsQualityControl, qualityBadgeFrame.contains(value.location) else { return }
+                    NowPlayingQualityControl.open(player: player)
+                })
+                #endif
                 .task(id: ScrubberTick(interval: interval, running: updatesContinuously)) {
                     guard updatesContinuously else { return }
                     while !Task.isCancelled {
@@ -1937,11 +1912,12 @@ struct NowPlayingScrubber: View {
         // Keep quality controls outside the seek gesture's subtree.
         .overlay(alignment: .bottom) {
             if showsQualityControl {
-                NowPlayingQualityControl()
-                    .frame(width: 148, height: 24)
-                    .contentShape(Rectangle())
+                NowPlayingQualityControl(visibleFrame: $qualityBadgeFrame)
+                    .frame(width: NowPlayingQualityControl.slotSize.width,
+                           height: NowPlayingQualityControl.slotSize.height)
             }
         }
+        .coordinateSpace(name: NowPlayingQualityControl.rowSpace)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("nowPlayingProgress")
         .onChange(of: player.currentTrack?.id) { _ in
@@ -2040,42 +2016,10 @@ struct NowPlayingScrubber: View {
 // MARK: - Mini lyrics (compact now-playing)
 
 
-/// Moves the current song to another platform; no account is needed to find it there.
-private struct PlaybackPlatformMenu: View {
-    let track: Track
-    @EnvironmentObject private var player: PlayerService
-    @ObservedObject private var mode = AggregateMode.shared
-    @ObservedObject private var platforms = PlaybackPlatforms.shared
-
-    var body: some View {
-        let providers = platforms.providers(for: track)
-        if providers.contains(where: { $0 != track.provider }) {
-            Menu {
-                ForEach(providers) { provider in
-                    let missing = platforms.isMissing(track, on: provider)
-                    Button {
-                        Task { await platforms.switchCurrent(track, to: provider, player: player) }
-                    } label: {
-                        if provider == track.provider {
-                            Label(provider.name, systemImage: "checkmark")
-                        } else {
-                            Text(missing ? String(localized: "\(provider.name)（暂无此歌曲）") : provider.name)
-                        }
-                    }
-                    .disabled(missing)
-                }
-            } label: {
-                Label(platforms.switchingTo == nil ? "播放平台" : "播放平台（切换中…）", systemImage: "arrow.triangle.2.circlepath")
-            }
-            .disabled(platforms.switchingTo != nil || player.currentTrack?.id != track.id)
-            .accessibilityIdentifier("playbackPlatformMenu")
-        }
-    }
-}
-
 /// Shared by the iPad/iPhone detail controls and the desktop detail menu.
 private struct LyricsSourceMenu: View {
     @EnvironmentObject private var player: PlayerService
+    @ObservedObject private var plugins = PluginManager.shared
 
     private var selectedSourceTitle: String {
         let mode = LyricsSource.saved(for: player.currentTrack?.id ?? 0)
@@ -2086,9 +2030,14 @@ private struct LyricsSourceMenu: View {
         return "当前：\(source.title) · \(format)"
     }
 
+    private var sources: [LyricsSource] {
+        _ = plugins.lyricProviders
+        return LyricsSource.menuSources(including: [player.lyricsSource, player.resolvedLyricsSource].compactMap { $0 })
+    }
+
     var body: some View {
         Menu {
-            ForEach(LyricsSource.allCases) { source in
+            ForEach(sources) { source in
                 Button {
                     Task { await player.selectLyricsSource(source) }
                 } label: {
@@ -2098,6 +2047,7 @@ private struct LyricsSourceMenu: View {
                         Text(source.title)
                     }
                 }
+                .disabled(player.lyricsSourcesWithoutLyrics.contains(source))
             }
             if !selectedSourceTitle.isEmpty {
                 Divider()
@@ -2180,5 +2130,3 @@ private struct DesktopPlayerHandle: View {
     }
 }
 #endif
-
-

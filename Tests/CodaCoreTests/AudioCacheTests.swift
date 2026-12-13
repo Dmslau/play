@@ -47,9 +47,29 @@ struct AudioCacheTests {
         ) == nil)
     }
 
+    /// A copy served at the wanted tier or above meets it; an unknown tier does not.
+    /// Metadata written by builds before 0.1.6 beta3 named another source's
+    /// entries with an older key; it still decodes, and is written anew.
+    @Test func olderSourceMetadataStillDecodes() throws {
+        let legacy = Data(#"{"unblock":{"_0":"QQ 音乐"}}"#.utf8)
+        #expect(try JSONDecoder().decode(AudioCacheSource.self, from: legacy) == .external("QQ 音乐"))
+        for source in [AudioCacheSource.netease, .external("自定义音源")] {
+            let data = try JSONEncoder().encode(source)
+            #expect(try JSONDecoder().decode(AudioCacheSource.self, from: data) == source)
+            #expect(!String(decoding: data, as: UTF8.self).contains("unblock"))
+        }
+    }
+
+    @Test func aBetterServedTierMeetsTheRequest() {
+        #expect(AudioCache.serves("hires", "lossless"))
+        #expect(AudioCache.serves("lossless", "lossless"))
+        #expect(!AudioCache.serves("exhigh", "lossless"))
+        #expect(!AudioCache.serves(nil, "lossless"))
+    }
+
     @Test func reportedBitrateIsKeptAndOlderMetadataStillDecodes() throws {
         let metadata = AudioCacheMetadata(trackID: 9, requestedQuality: "lossless", servedQuality: "lossless",
-                                          source: .unblock("备用音源"), contentType: nil, fileName: "9.flac",
+                                          source: .external("备用音源"), contentType: nil, fileName: "9.flac",
                                           byteCount: 1, completedAt: Date(timeIntervalSince1970: 0),
                                           servedBitrate: 918_000)
         let roundTrip = try JSONDecoder().decode(AudioCacheMetadata.self, from: JSONEncoder().encode(metadata))
@@ -62,7 +82,7 @@ struct AudioCacheTests {
         #expect(older.servedBitrate == nil && older.trackID == 9)
     }
 
-    @Test func unblockEntryKeepsItsSource() async throws {
+    @Test func externalEntryKeepsItsSource() async throws {
         let (cache, directory) = makeCache()
         defer { try? FileManager.default.removeItem(at: directory) }
 
@@ -70,12 +90,12 @@ struct AudioCacheTests {
             trackID: 2,
             requestedQuality: "exhigh",
             servedQuality: nil,
-            source: .unblock("QQ 音乐"),
+            source: .external("QQ 音乐"),
             into: cache
         )
 
         let entry = try await cache.entry(for: 2, requestedQuality: "exhigh")
-        #expect(entry?.metadata.source == .unblock("QQ 音乐"))
+        #expect(entry?.metadata.source == .external("QQ 音乐"))
     }
 
     @Test func cacheUsageDeletesPartialFilesLeftByAnEarlierRun() async throws {

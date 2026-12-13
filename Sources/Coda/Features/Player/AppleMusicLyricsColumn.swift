@@ -868,6 +868,29 @@ private struct AppleMusicLyricRow: View, Equatable {
         }
     }
 
+    /// TTML background vocals: the same karaoke renderer at a smaller size,
+    /// dimmer than the lead so the two parts read apart.
+    @ViewBuilder
+    private var backgroundVocal: some View {
+        if let background = line.background {
+            VStack(alignment: .leading, spacing: 0) {
+                LyricMainText(
+                    line: background.line(id: line.id, time: line.time), isActive: isActive,
+                    size: fontSize * 0.62, weight: .semibold,
+                    verbatim: settings.verbatimLyrics, inactiveOpacity: 1
+                )
+                .opacity(0.78)
+                if settings.showLyricsTranslation, let translation = background.translation {
+                    Text(translation)
+                        .font(annotationFont)
+                        .padding(.top, 4)
+                        .foregroundStyle(annotationColor)
+                }
+            }
+            .padding(.top, 8)
+        }
+    }
+
     var body: some View {
         Button(action: seek) {
             VStack(alignment: .leading, spacing: 0) {
@@ -885,6 +908,7 @@ private struct AppleMusicLyricRow: View, Equatable {
                         .padding(.bottom, 4)
                         .foregroundStyle(annotationColor)
                 }
+                backgroundVocal
             }
             .foregroundStyle(.white)
             .multilineTextAlignment(.leading)

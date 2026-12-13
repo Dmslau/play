@@ -48,7 +48,7 @@ final class CoverFlowPlayback: ObservableObject {
 
     private func playAlbum(_ ids: [Int], name: String) async throws {
         guard let id = ids.first else { return }
-        let response = try await NeteaseAPI.album(id: id)
+        let response = try await MusicLibrary.album(id: id)
         try Task.checkCancellation()
         guard !response.songs.isEmpty else { throw MusicProviderError.missingTrack }
         PlayerService.shared.play(tracks: response.songs, source: .album(id), context: .album(id: id, name: name))

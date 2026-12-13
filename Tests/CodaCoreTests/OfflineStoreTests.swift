@@ -97,7 +97,30 @@ struct OfflineStoreTests {
         try await store.release(better)
     }
 
-    @Test(arguments: OfflineAudioFormat.allCases)
+    @Test func listsEveryCopyBestFirstAndLeasesTheOnePicked() async throws {
+        let low = try OfflineAudioFixture(), store = low.store()
+        defer { try? FileManager.default.removeItem(at: store.directory) }
+        try await store.importFixture(low.data, descriptor: low.descriptor)
+        let high = try OfflineAudioFixture(.flac)
+        let descriptor = OfflineAudioDescriptor(identity: .init(accountScope: "test-account", trackID: 1, source: "netease", quality: "lossless",
+                                                               format: .flac, contentMD5: high.descriptor.identity.contentMD5),
+                                                byteCount: high.descriptor.byteCount, duration: 3)
+        try await store.importFixture(high.data, descriptor: descriptor)
+
+        let copies = try await store.playableCopies(accountScope: "test-account", trackID: 1)
+        #expect(copies.map(\.descriptor.identity.quality) == ["lossless", "exhigh"])
+        #expect(try await store.playableCopies(accountScope: "other", trackID: 1).isEmpty)
+
+        // The lower copy plays when picked, though a better one exists.
+        let picked = try #require(try await store.acquire(id: low.descriptor.identity.id))
+        #expect(picked.descriptor.identity.quality == "exhigh")
+        #expect(try Data(contentsOf: picked.url) == low.data)
+        try await store.release(picked)
+        #expect(try await store.acquire(id: "missing") == nil)
+    }
+
+    // No Ogg fixture: the system has no Ogg encoder to make one with.
+    @Test(arguments: OfflineAudioFormat.allCases.filter { $0 != .ogg })
     func completeFileSurvivesReopening(_ format: OfflineAudioFormat) async throws {
         let fixture = try OfflineAudioFixture(format), store = fixture.store()
         defer { try? FileManager.default.removeItem(at: store.directory) }

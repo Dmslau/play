@@ -35,6 +35,24 @@ enum CodaPaths {
             .appendingPathComponent(identifier, isDirectory: true)
     }
 
+    /// Where downloaded songs live under readable names: on iOS a folder in
+    /// Documents, which the Files app shows under On My iPhone ▸ Coda. The
+    /// Mac keeps them in the private store.
+    static var publicDownloads: URL? {
+        #if os(iOS)
+        if isOfflineUITest { return nil }
+        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        // A folder made under another interface language stays in use.
+        for name in ["下载", "Downloads"] {
+            let url = documents.appendingPathComponent(name, isDirectory: true)
+            if FileManager.default.fileExists(atPath: url.path) { return url }
+        }
+        return documents.appendingPathComponent(String(localized: "下载"), isDirectory: true)
+        #else
+        return nil
+        #endif
+    }
+
     static var storageRoots: [URL] {
         if isOfflineUITest { return [applicationSupport] }
         #if os(iOS)

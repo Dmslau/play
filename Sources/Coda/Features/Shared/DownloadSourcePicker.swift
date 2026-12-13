@@ -6,8 +6,9 @@ struct DownloadSourceRequest: Identifiable {
     let track: Track
 }
 
-/// The sheet a single-song download opens: every enabled custom source,
-/// asked on each platform and tier it supports, with what each one serves.
+/// The sheet a single-song download opens: every enabled custom source on
+/// each platform and tier it supports, with what is already known of each.
+/// Opening it asks nothing; the user asks for a row or for the rest.
 struct DownloadSourcePicker: View {
     let track: Track
     @StateObject private var search: DownloadSourceSearch
@@ -41,7 +42,7 @@ struct DownloadSourcePicker: View {
                 } footer: {
                     Text("按音源列表顺序查找，与直接下载相同。")
                 }
-                CustomSourceSections(search: search, bestPin: search.isSearching ? nil : search.bestPin) { pin, found in
+                CustomSourceSections(search: search, bestPin: search.bestPin) { pin, found in
                     download(pin: pin, quality: found.quality)
                 }
             }
@@ -56,16 +57,15 @@ struct DownloadSourcePicker: View {
                     Button("取消") { dismiss() }
                 }
                 ToolbarItem(placement: .primaryAction) {
-                    Button { search.start() } label: { Label("重新查询", systemImage: "arrow.clockwise") }
-                        .disabled(search.isSearching)
-                        .help("重新查询")
+                    Button { search.start() } label: { Label("查询其余", systemImage: "magnifyingglass") }
+                        .disabled(search.isSearching || !search.hasUnasked)
+                        .help("查询还没有结果的音源，每个平台查到可用音质即停")
                 }
             }
         }
         #if os(macOS)
         .frame(minWidth: 520, idealWidth: 560, minHeight: 520, idealHeight: 640)
         #endif
-        .task { search.start() }
         .onDisappear { search.cancel() }
     }
 
@@ -83,6 +83,8 @@ struct DownloadSourcePicker: View {
 }
 
 /// One section per enabled custom source, one row per platform and tier.
+/// Rows show what is already known; tapping one without an address asks
+/// for it (one request), tapping one with an address picks it.
 struct CustomSourceSections: View {
     @ObservedObject var search: DownloadSourceSearch
     var bestPin: CustomSourcePin?
@@ -95,9 +97,13 @@ struct CustomSourceSections: View {
                 if let failure = source.failure {
                     Text(failure).font(.callout).foregroundStyle(.secondary)
                 } else if source.platforms.isEmpty {
-                    HStack(spacing: 8) {
-                        ProgressView().controlSize(.small)
-                        Text("正在加载音源").foregroundStyle(.secondary)
+                    if source.isLoading {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text("正在加载音源").foregroundStyle(.secondary)
+                        }
+                    } else {
+                        Text("尚未加载，查询时载入").font(.callout).foregroundStyle(.secondary)
                     }
                 }
                 ForEach(source.platforms) { platform in
@@ -117,32 +123,53 @@ struct CustomSourceSections: View {
     private func candidateRow(_ row: DownloadSourceSearch.Row, platform: DownloadSourceSearch.Platform) -> some View {
         let requested = CustomSourcePin.quality(token: row.pin.token)
         let found: DownloadCandidateResult.Found? = if case .found(let value)? = row.result { value } else { nil }
-        return Button { if let found { action(row.pin, found) } } label: {
-            SourceOptionLabel(title: "\(platform.name) · \(requested.displayName)",
-                              detail: Self.detail(row.result, requested: requested),
-                              isLoading: row.result == nil, isAvailable: found != nil,
-                              isBest: row.pin == bestPin, isCurrent: row.pin == currentPin)
+        let isCurrent = row.pin == currentPin
+        // The row that is playing stays visible as such even when its own
+        // check failed (a slow server, say): playback already reached it.
+        let detail: String = {
+            if row.isQuerying { return String(localized: "正在查询…") }
+            if isCurrent, found == nil, row.result != nil {
+                return String(localized: "正在播放 · 本次查询：\(Self.detail(row.result, requested: requested))")
+            }
+            return Self.detail(row.result, requested: requested)
+        }()
+        let canAsk = found == nil && !row.isQuerying
+        return Button {
+            if let found { action(row.pin, found) } else if canAsk { search.query(row.pin) }
+        } label: {
+            SourceOptionLabel(title: "\(platform.name) · \(CustomSourcePin.tokenTitle(row.pin.token))",
+                              detail: detail, warning: Self.warning(row.result, requested: requested),
+                              isLoading: row.isQuerying, isAvailable: found != nil || isCurrent || canAsk,
+                              isBest: row.pin == bestPin, isCurrent: isCurrent)
         }
         .buttonStyle(.plain)
-        .disabled(found == nil)
+        .disabled(found == nil && !canAsk)
     }
 
     static func detail(_ result: DownloadCandidateResult?, requested: AudioQuality) -> String {
         switch result {
         case nil:
-            return String(localized: "正在查询…")
+            return String(localized: "未查询 · 点按查询")
         case .failed(let reason):
             return reason
         case .found(let found):
-            var parts = [AudioQualityOption.unifiedTitle(quality: found.quality, bitrate: found.bitrate, estimated: true),
-                         found.format.rawValue.uppercased(),
-                         ByteCountFormatter.string(fromByteCount: found.byteCount, countStyle: .file),
-                         String(format: String(localized: "%.1f 秒"), found.elapsed)]
-            if DownloadSourceSearch.rank(found.quality) < DownloadSourceSearch.rank(requested) {
-                parts[0] = String(localized: "实际为\(parts[0])")
-            }
+            var parts = [AudioQualityOption.unifiedTitle(quality: found.quality, bitrate: found.bitrate, estimated: true)]
+            if let format = found.format { parts.append(format.rawValue.uppercased()) }
+            if let size = found.byteCount { parts.append(ByteCountFormatter.string(fromByteCount: size, countStyle: .file)) }
+            if found.elapsed > 0 { parts.append(String(format: String(localized: "%.1f 秒"), found.elapsed)) }
+            if found.isEncrypted { parts.append(String(localized: "加密流")) }
+            // A tier below the one asked for is told apart in red, below.
+            if AudioQualityOption.isBelow(found.quality, requested) { parts.removeFirst() }
             return parts.joined(separator: " · ")
         }
+    }
+
+    /// The red line for a file below the tier the source names.
+    static func warning(_ result: DownloadCandidateResult?, requested: AudioQuality) -> String? {
+        guard case .found(let found)? = result, AudioQualityOption.isBelow(found.quality, requested) else { return nil }
+        return AudioQualityOption(quality: requested, title: "")
+            .served(found.quality, title: AudioQualityOption.unifiedTitle(quality: found.quality, bitrate: found.bitrate, estimated: true))
+            .warning
     }
 }
 
@@ -150,6 +177,8 @@ struct CustomSourceSections: View {
 struct SourceOptionLabel: View {
     let title: String
     let detail: String
+    /// In red under the detail: no permission, or a tier the file does not hold.
+    var warning: String? = nil
     var isLoading = false
     var isAvailable = true
     var isBest = false
@@ -170,6 +199,10 @@ struct SourceOptionLabel: View {
                 }
                 if !detail.isEmpty {
                     Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                }
+                if let warning, !warning.isEmpty {
+                    Text(warning).font(.caption).foregroundStyle(.red).lineLimit(3)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             Spacer(minLength: 8)

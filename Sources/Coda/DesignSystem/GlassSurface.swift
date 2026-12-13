@@ -94,6 +94,40 @@ struct LegacyGlassBackground<S: Shape>: View {
     }
 }
 
+#if os(macOS)
+@MainActor
+private final class LegacyGlassHoverState: ObservableObject {
+    @Published private(set) var light: CGPoint?
+    @Published private(set) var hovering = false
+
+    func update(point: CGPoint) {
+        if !hovering { hovering = true }
+        if let previous = light,
+           hypot(point.x - previous.x, point.y - previous.y) < 8 {
+            return
+        }
+        light = point
+    }
+
+    func end() {
+        if hovering { hovering = false }
+    }
+}
+
+private struct LegacyGlassInteractiveBackground<S: Shape>: View {
+    let shape: S
+    @ObservedObject var hover: LegacyGlassHoverState
+    @ObservedObject var press: GlassPressMonitor
+
+    private var glow: Double { press.pressed ? 1 : (hover.hovering ? 0.45 : 0) }
+
+    var body: some View {
+        LegacyGlassBackground(shape: shape, light: hover.light, glow: glow)
+            .animation(.easeOut(duration: 0.18), value: glow)
+    }
+}
+#endif
+
 /// Liquid Glass reacts to touch: the control swells and squashes toward the
 /// finger and its light follows it, then springs back. Older systems get the
 /// same response here. Large chrome (sidebar, dock) only lets the light follow
@@ -102,20 +136,24 @@ struct LegacyGlassSurface<S: Shape>: ViewModifier {
     let shape: S
     let interactive: Bool
 
-    @State private var light: CGPoint?
-    @State private var hovering = false
-    @State private var size: CGSize = .zero
     #if os(macOS)
+    @State private var hover = LegacyGlassHoverState()
+    @State private var size: CGSize = .zero
     @StateObject private var press = GlassPressMonitor()
     private var pressed: Bool { press.pressed }
     private var stretch: CGSize { press.stretch }
     #else
+    @State private var light: CGPoint?
+    @State private var hovering = false
+    @State private var size: CGSize = .zero
     @State private var pressed = false
     @State private var stretch: CGSize = .zero
     #endif
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    #if !os(macOS)
     private var glow: Double { pressed ? 1 : (hovering ? 0.45 : 0) }
+    #endif
 
     /// Only button-sized glass reacts to presses. Some interactive surfaces
     /// are whole panels with lists inside; those must not squash or track drags.
@@ -129,29 +167,42 @@ struct LegacyGlassSurface<S: Shape>: ViewModifier {
         #endif
     }
 
+    @ViewBuilder
     func body(content: Content) -> some View {
+        #if os(macOS)
+        if interactive {
+            content
+                .background {
+                    LegacyGlassInteractiveBackground(shape: shape, hover: hover, press: press)
+                }
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
+                .modifier(PressDeformation(active: respondsToPress && !reduceMotion, pressed: pressed, stretch: stretch))
+                .onContinuousHover { phase in
+                    switch phase {
+                    case .active(let point):
+                        hover.update(point: point)
+                        press.track(hovering: respondsToPress)
+                    case .ended:
+                        hover.end()
+                        press.track(hovering: false)
+                    }
+                }
+                .onDisappear {
+                    hover.end()
+                    press.track(hovering: false)
+                }
+        } else {
+            content
+                .background {
+                    LegacyGlassBackground(shape: shape, light: nil, glow: 0)
+                }
+        }
+        #else
         content
             .background {
                 LegacyGlassBackground(shape: shape, light: light, glow: glow)
-                    .animation(.easeOut(duration: 0.18), value: glow)
             }
-            .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
-            .modifier(PressDeformation(active: respondsToPress && !reduceMotion, pressed: pressed, stretch: stretch))
-            #if os(macOS)
-            .onContinuousHover { phase in
-                switch phase {
-                case .active(let point):
-                    light = point
-                    hovering = true
-                case .ended:
-                    hovering = false
-                }
-                press.track(hovering: hovering && respondsToPress)
-            }
-            .onDisappear { press.track(hovering: false) }
-            #else
-            .simultaneousGesture(pressTracking, including: respondsToPress ? .all : .subviews)
-            #endif
+        #endif
     }
 
     #if !os(macOS)
@@ -265,6 +316,7 @@ private struct PressDeformation: ViewModifier {
 /// belong here so the sidebar, dock, back control and phone capsules stay in sync.
 struct FloatingGlassSurface<S: Shape>: ViewModifier {
     let shape: S
+    var interactive = false
     @Environment(\.colorScheme) private var colorScheme
 
     @ViewBuilder
@@ -272,13 +324,12 @@ struct FloatingGlassSurface<S: Shape>: ViewModifier {
         #if os(macOS)
         if #unavailable(macOS 26.0) {
             content
-                .compatGlass(in: shape)
+                .compatGlass(interactive: interactive, in: shape)
                 .clipShape(shape)
                 .background {
-                    // Shadow only the outline behind the opaque fallback.
-                    shape.fill(Color(nsColor: .windowBackgroundColor))
-                        .shadow(color: .black.opacity(colorScheme == .dark ? 0.22 : 0.09),
-                                radius: 12, y: 4)
+                    StaticDropShadow(shape: shape,
+                                     color: .black.opacity(colorScheme == .dark ? 0.22 : 0.09),
+                                     radius: 12, y: 4)
                 }
         } else {
             nativeSurface(content)
@@ -288,10 +339,116 @@ struct FloatingGlassSurface<S: Shape>: ViewModifier {
         #endif
     }
 
+    @ViewBuilder
     private func nativeSurface(_ content: Content) -> some View {
-        content.compatGlass(in: shape)
-            .clipShape(shape)
-            .shadow(color: .black.opacity(colorScheme == .dark ? 0.22 : 0.09), radius: 12, y: 4)
+        let shadow = Color.black.opacity(colorScheme == .dark ? 0.22 : 0.09)
+        #if os(iOS)
+        if #available(iOS 26.0, *) {
+            if interactive {
+                content.compatGlass(interactive: true, in: shape)
+                    .shadow(color: shadow, radius: 12, y: 4)
+            } else {
+                content.compatGlass(in: shape)
+                    .clipShape(shape)
+                    .shadow(color: shadow, radius: 12, y: 4)
+            }
+        } else {
+            // The legacy glass blurs whatever passes under it, so a shadow
+            // taken from the glass itself was recomputed offscreen on every
+            // frame of every scroll, across the whole sidebar and dock.
+            content.compatGlass(interactive: interactive, in: shape)
+                .clipShape(shape)
+                .background { StaticDropShadow(shape: shape, color: shadow, radius: 12, y: 4) }
+        }
+        #else
+        if #available(macOS 26.0, *), interactive {
+            content.compatGlass(interactive: true, in: shape)
+                .shadow(color: shadow, radius: 12, y: 4)
+        } else {
+            content.compatGlass(interactive: interactive, in: shape)
+                .clipShape(shape)
+                .shadow(color: shadow, radius: 12, y: 4)
+        }
+        #endif
+    }
+}
+
+/// A circular icon-only floating glass control (back, Cover Flow toggle, settings).
+/// Always installs an explicit circular hit shape after the glass surface so
+/// iPadOS 16 finger touches hit the whole disc instead of only the glyph strokes.
+struct FloatingGlassCircleButton: View {
+    let systemImage: String
+    let label: LocalizedStringKey
+    var diameter: CGFloat = FloatingGlassCircleButton.defaultDiameter
+    var iconSize: CGFloat = FloatingGlassCircleButton.defaultIconSize
+    var tint: Color? = nil
+    var accessibilityID: String? = nil
+    let action: () -> Void
+
+    static var defaultDiameter: CGFloat {
+        #if os(macOS)
+        36
+        #else
+        44
+        #endif
+    }
+
+    static var defaultIconSize: CGFloat {
+        #if os(macOS)
+        15
+        #else
+        18
+        #endif
+    }
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: iconSize, weight: .semibold))
+                .foregroundStyle(tint.map { AnyShapeStyle($0) } ?? AnyShapeStyle(.primary))
+                .frame(width: diameter, height: diameter)
+                .modifier(FloatingGlassSurface(shape: Circle(), interactive: true))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .modifier(OptionalAccessibilityID(id: accessibilityID))
+        #if os(macOS)
+        .help(label)
+        #endif
+    }
+}
+
+private struct OptionalAccessibilityID: ViewModifier {
+    let id: String?
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if let id { content.accessibilityIdentifier(id) } else { content }
+    }
+}
+
+/// A shape's drop shadow without the shape, drawn once as a bitmap. It costs
+/// nothing per frame, whatever moves above or below it.
+private struct StaticDropShadow<S: Shape>: View {
+    let shape: S
+    let color: Color
+    let radius: CGFloat
+    let y: CGFloat
+
+    var body: some View {
+        // The bitmap must hold the blur's full reach past the shape.
+        let margin = radius * 2 + abs(y)
+        ZStack {
+            shape.fill(.black).shadow(color: color, radius: radius, y: y)
+            // Only the outside shows: the glass above stays as translucent as before.
+            shape.fill(.black).blendMode(.destinationOut)
+        }
+        .compositingGroup()
+        .padding(margin)
+        .drawingGroup()
+        .padding(-margin)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 

@@ -332,24 +332,6 @@ code {
   -webkit-backdrop-filter: blur(12px);
 }
 .chips i { width: 10px; height: 10px; border-radius: 50%; background: var(--c); }
-.showcase-visual img {
-  width: min(100%, 340px);
-  margin: 0 auto;
-  filter: drop-shadow(0 30px 50px rgba(0, 0, 0, 0.35));
-}
-
-/* 多平台：宽屏文案在左、手机横排在右；窄屏上下堆叠 */
-.showcase-platforms .showcase-inner { grid-template-columns: minmax(0, 4fr) minmax(0, 7fr); gap: 48px; }
-.showcase-visual-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
-  width: 100%;
-  max-width: 720px;
-  margin: 0 auto;
-}
-.showcase-visual-grid img { width: 100%; filter: drop-shadow(0 16px 28px rgba(0, 0, 0, 0.28)); }
-
 /* Cover Flow：文案在左、横屏录屏在右 */
 .showcase-coverflow .showcase-inner { grid-template-columns: minmax(0, 4fr) minmax(0, 7fr); gap: 48px; }
 .showcase-visual-flow { width: 100%; max-width: 720px; margin: 0 auto; }
@@ -360,14 +342,10 @@ code {
   .showcase-reverse .showcase-copy { order: 0; }
   .showcase-copy > p { margin-inline: auto; }
   .chips { justify-content: center; }
-  .showcase-visual img { width: min(70%, 300px); }
-  .showcase-visual-grid img { width: 100%; }
-  .showcase-coverflow .showcase-inner,
-  .showcase-platforms .showcase-inner { grid-template-columns: minmax(0, 1fr); }
+  .showcase-coverflow .showcase-inner { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 600px) {
   .showcase-copy > p { font-size: 16px; }
-  .showcase-visual-grid { gap: 10px; }
   .chips li { font-size: 14px; padding: 6px 12px; }
 }
 

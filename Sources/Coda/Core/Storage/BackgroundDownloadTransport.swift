@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 struct CompletedDownload: Codable {
     let token: String
@@ -54,10 +55,58 @@ final class DownloadSessionDelegate: NSObject, URLSessionDownloadDelegate, @unch
     /// background session itself, so the transfer can move to a foreground one.
     var backgroundUnavailable: (@Sendable (_ token: String, _ request: URLRequest?) -> Void)?
     private var progressDates: [String: Date] = [:]
+    /// Background transfers whose finished file this process could not take;
+    /// read on whichever session queue completes the task.
+    private let handoffFailures = OSAllocatedUnfairLock(initialState: Set<String>())
 
     init(inbox: URL, continuation: AsyncStream<DownloadTransportEvent>.Continuation) {
         self.inbox = inbox
         self.continuation = continuation
+    }
+
+    /// Takes the system's temporary file. A re-signed (sideloaded) build may
+    /// be allowed only to read the daemon's file, so a refused move (Cocoa
+    /// 513) falls back to copying its bytes into a file of this app's own.
+    static func receive(_ location: URL, to destination: URL) throws {
+        let manager = FileManager.default
+        do {
+            try manager.moveItem(at: location, to: destination)
+            return
+        } catch {
+            RunLog.warning(.download, "移动系统下载文件失败，改为复制：\(describe(error))")
+            try? manager.removeItem(at: destination)
+        }
+        let input = try FileHandle(forReadingFrom: location)
+        defer { try? input.close() }
+        guard manager.createFile(atPath: destination.path, contents: nil) else {
+            throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: destination.path])
+        }
+        let output = try FileHandle(forWritingTo: destination)
+        defer { try? output.close() }
+        while let chunk = try input.read(upToCount: 1 << 20), !chunk.isEmpty {
+            try output.write(contentsOf: chunk)
+        }
+        try output.synchronize()
+        try? manager.removeItem(at: location)
+    }
+
+    /// Protection is hardening, not a requirement: iOS already gives app
+    /// files this class, so a refusal must not throw away a finished download.
+    static func protectIfPossible(_ url: URL) {
+        do { try DownloadFileProtection.protect(url) } catch {
+            RunLog.warning(.download, "无法设置下载文件保护属性：\(describe(error))")
+        }
+    }
+
+    /// Domain and code down the underlying chain, e.g. `NSCocoaErrorDomain 513 / NSPOSIXErrorDomain 1`.
+    static func describe(_ error: Error) -> String {
+        var parts: [String] = []
+        var value: NSError? = error as NSError
+        while let current = value, parts.count < 3 {
+            parts.append("\(current.domain) \(current.code)")
+            value = current.userInfo[NSUnderlyingErrorKey] as? NSError
+        }
+        return parts.joined(separator: " / ")
     }
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
@@ -67,18 +116,34 @@ final class DownloadSessionDelegate: NSObject, URLSessionDownloadDelegate, @unch
             return
         }
         if let url = response.url { NeteaseCDNHost.markReachable(url) }
+        let fileName = "\(token).audio"
+        let destination = inbox.appendingPathComponent(fileName)
         do {
-            try DownloadFileProtection.prepareDirectory(inbox)
-            let fileName = "\(token).audio"
-            let destination = inbox.appendingPathComponent(fileName)
+            try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
+            Self.protectIfPossible(inbox)
             if FileManager.default.fileExists(atPath: destination.path) { try FileManager.default.removeItem(at: destination) }
-            try FileManager.default.moveItem(at: location, to: destination)
-            try DownloadFileProtection.protect(destination)
+            // An encrypted file from a custom source is stored decrypted; its
+            // key rides in the request's fragment, never sent to the server.
+            if let lock = try downloadTask.originalRequest?.url.flatMap(ContentDecryption.fileLock(for:)) {
+                _ = try lock.decryptFile(location, to: destination, keepsTrailer: true)
+            } else {
+                try Self.receive(location, to: destination)
+            }
+            Self.protectIfPossible(destination)
             let receipt = CompletedDownload(token: token, statusCode: response.statusCode, mimeType: response.mimeType, fileName: fileName)
-            try JSONEncoder().encode(receipt).write(to: inbox.appendingPathComponent("\(token).json"), options: .atomic)
-            try DownloadFileProtection.protect(inbox.appendingPathComponent("\(token).json"))
+            let receiptURL = inbox.appendingPathComponent("\(token).json")
+            try JSONEncoder().encode(receipt).write(to: receiptURL, options: .atomic)
+            Self.protectIfPossible(receiptURL)
             continuation.yield(.finished(receipt))
         } catch {
+            try? FileManager.default.removeItem(at: destination)
+            RunLog.error(.download, "无法接收系统下载的文件：\(Self.describe(error))")
+            // The background daemon's file is out of reach for this build:
+            // fetch it again on a foreground session once the task completes.
+            if session.configuration.identifier != nil, backgroundUnavailable != nil {
+                handoffFailures.withLock { _ = $0.insert(token) }
+                return
+            }
             let error = error as NSError
             continuation.yield(.failed(token: token, domain: error.domain, code: error.code, resumeData: nil))
         }
@@ -101,6 +166,12 @@ final class DownloadSessionDelegate: NSObject, URLSessionDownloadDelegate, @unch
         guard let token = task.taskDescription else { return }
         progressDates[token] = nil
         if let url = task.response?.url { NeteaseCDNHost.markReachable(url) }
+        let handoffFailed = handoffFailures.withLock { $0.remove(token) != nil }
+        if handoffFailed, error == nil, let fallback = backgroundUnavailable {
+            RunLog.warning(.download, "后台下载的文件无法读取，改为前台重新下载")
+            fallback(token, task.originalRequest)
+            return
+        }
         guard let error = error as NSError? else { return }
         if session.configuration.identifier != nil, error.domain == NSURLErrorDomain,
            Self.backgroundSessionUnavailableCodes.contains(error.code), let fallback = backgroundUnavailable {
@@ -232,6 +303,10 @@ final class BackgroundDownloadTransport: DownloadTransport {
         request.allowsExpensiveNetworkAccess = allowsMetered
         request.allowsConstrainedNetworkAccess = allowsMetered
         request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        // Fetched the way LX Music's downloader fetches it.
+        if resource.descriptor.identity.source == CustomSourceDownload.source {
+            request.setValue(CustomAudioSource.lxUserAgent, forHTTPHeaderField: "User-Agent")
+        }
         let session = foregroundSession ?? session
         let task = resumeData.map { session.downloadTask(withResumeData: $0) } ?? session.downloadTask(with: request)
         task.taskDescription = token

@@ -33,7 +33,7 @@ struct HomeBrowseView: View {
                                 CoverCardBody(coverURL: album.picUrl?.resizedImageURL(384),
                                               title: album.name, subtitle: album.artistName) {
                                     Task {
-                                        if let detail = try? await NeteaseAPI.album(id: album.id) {
+                                        if let detail = try? await MusicLibrary.album(id: album.id) {
                                             player.play(tracks: detail.songs, source: .album(album.id),
                                                         context: .album(id: album.id, name: album.name))
                                         }
@@ -48,7 +48,7 @@ struct HomeBrowseView: View {
                                 VStack(spacing: Theme.Spacing.small) {
                                     CachedAsyncImage(url: artist.picUrl?.resizedImageURL(384))
                                         .aspectRatio(1, contentMode: .fit)
-                                        .clipShape(Circle())
+                                        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.cover, style: .continuous))
                                     Text(artist.name)
                                         .font(Theme.Typography.cardTitle)
                                         .lineLimit(1)
@@ -91,14 +91,14 @@ struct HomeBrowseView: View {
         do {
             switch kind {
             case .albums:
-                let page = try await NeteaseAPI.newAlbums(limit: 60, offset: albumOffset)
+                let page = try await MusicLibrary.newAlbums(limit: 60, offset: albumOffset)
                 try Task.checkCancellation()
                 let existing = Set(albums.map(\.id))
                 albums += page.filter { !existing.contains($0.id) }
                 albumOffset += page.count
                 hasMore = page.count == 60
             case .artists:
-                let result = try await NeteaseAPI.topArtists()
+                let result = try await MusicLibrary.topArtists()
                 try Task.checkCancellation()
                 artists = result
                 hasMore = false

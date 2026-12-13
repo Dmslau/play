@@ -69,9 +69,9 @@ struct SwitcherCard: View {
                         // The white rim keeps the dot readable on any platform's color.
                         AccountValidityBadge(status: identity.validity)
                             .padding(2)
-                            .background(Color.gray.opacity(0.2), in: Circle())
+                            .background(.white, in: Circle())
                     }
-                    Text(subtitle).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
+                    Text(subtitle).font(.system(size: 12)).opacity(0.95).lineLimit(1)
                 }
             }
             Spacer(minLength: 0)
@@ -87,7 +87,7 @@ struct SwitcherCard: View {
         .shadow(color: .black.opacity(0.12), radius: 4, y: 1)
         .padding(.horizontal, Theme.Spacing.control)
         .frame(maxWidth: .infinity, minHeight: 60)
-        .foregroundStyle(.primary)
+        .foregroundStyle(.white)
         .background {
             GeometryReader { MusicAccountCardBackground(style: background, size: $0.size) }
         }

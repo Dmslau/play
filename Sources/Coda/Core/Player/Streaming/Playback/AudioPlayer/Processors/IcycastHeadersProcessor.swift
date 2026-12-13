@@ -1,4 +1,3 @@
-#if os(iOS) || CODA_STREAMING_TESTS
 //
 //  IcycastHeadersProcessor.swift
 //  AudioStreaming
@@ -91,4 +90,3 @@ final class IcycastHeadersProcessor {
         }
     }
 }
-#endif

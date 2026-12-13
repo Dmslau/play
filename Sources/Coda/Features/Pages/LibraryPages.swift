@@ -62,49 +62,45 @@ private struct RecentsList: View {
 
     var body: some View {
         let displayed = displayedRecords
-        TrackListScrollView(trackIDs: displayed.map { $0.song.id }, style: .compact) {
-            VStack(alignment: .leading, spacing: Theme.Spacing.section) {
-                // A platform still loading keeps its header, so another can be chosen.
-                if provider == nil && isLoading && records.isEmpty {
-                    MusicLibraryHeaderSkeleton(showsSaveButton: false)
-                } else {
-                    MusicLibraryHeader(title: String(localized: "最近播放"), icon: "clock.fill",
-                                       tracks: records.map(\.song),
-                                       subtitle: provider?.name ?? String(localized: "本地"),
-                                       filter: $filter, sort: $sort,
-                                       historySource: $selection, historyProviders: providers,
-                                       clear: provider == nil && !records.isEmpty ? { confirmsClear = true } : nil) {
-                        player.play(tracks: displayed.map(\.song), source: .none, context: .recents)
-                    }
-                }
-
-                if isLoading && records.isEmpty {
-                    MusicLibraryLoadingView()
-                } else if error != nil && records.isEmpty {
-                    VStack(spacing: Theme.Spacing.control) {
-                        EmptyStateView(icon: "wifi.exclamationmark", title: "最近播放加载失败")
-                        Button("重试") { Task { await load() } }
-                            .buttonStyle(.borderedProminent)
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 300)
-                } else if records.isEmpty {
-                    EmptyStateView(icon: "clock", title: "暂无播放记录")
-                        .frame(minHeight: 300)
+        SongCollectionSplitPage {
+            // A platform still loading keeps its header, so another can be chosen.
+            if provider == nil && isLoading && records.isEmpty {
+                MusicLibraryHeaderSkeleton(showsSaveButton: false)
+            } else {
+                MusicLibraryHeader(title: String(localized: "最近播放"), icon: "clock.fill",
+                                   tracks: records.map(\.song),
+                                   subtitle: provider?.name ?? String(localized: "本地"),
+                                   filter: $filter, sort: $sort,
+                                   historySource: $selection, historyProviders: providers,
+                                   clear: provider == nil && !records.isEmpty ? { confirmsClear = true } : nil) {
+                    player.play(tracks: displayed.map(\.song), source: .none, context: .recents)
                 }
             }
-        } rows: { layout in
-            TrackListView(
-                tracks: displayed.map(\.song),
-                rowIDs: displayed.map(\.id),
-                style: trackLayout.usesPanel ? .likedMusic : .compact,
-                showsLikeButton: !trackLayout.usesPanel,
-                showsAlbumSubtitle: trackLayout.usesPanel,
-                columns: trackLayout.columns,
-                context: .recents,
-                layout: layout)
-                .musicLibraryTrackPanel(trackLayout.usesPanel)
-        } footer: {
-            PlayerClearanceSpacer()
+        } content: {
+            if isLoading && records.isEmpty {
+                MusicLibraryLoadingView()
+            } else if error != nil && records.isEmpty {
+                VStack(spacing: Theme.Spacing.control) {
+                    EmptyStateView(icon: "wifi.exclamationmark", title: "最近播放加载失败")
+                    Button("重试") { Task { await load() } }
+                        .buttonStyle(.borderedProminent)
+                }
+                .frame(maxWidth: .infinity, minHeight: 300)
+            } else if records.isEmpty {
+                EmptyStateView(icon: "clock", title: "暂无播放记录")
+                    .frame(minHeight: 300)
+            } else if displayed.isEmpty {
+                EmptyStateView(icon: "magnifyingglass", title: "没有匹配的歌曲",
+                               subtitle: "试试其他歌名、歌手或专辑")
+                    .frame(minHeight: 180)
+            } else {
+                MusicTrackPanel(
+                    tracks: displayed.map(\.song),
+                    rowIDs: displayed.map(\.id),
+                    context: .recents,
+                    showsLikeButton: false
+                )
+            }
         }
         .environment(\.trackVersions, platforms)
         .phoneCoverFlow(title: String(localized: "最近播放"), tracks: displayed.map(\.song), isLoading: isLoading && error == nil, cover: nil,
@@ -129,7 +125,7 @@ private struct RecentsList: View {
         guard let provider else { return await local.load() }
         await resource.load(lifetime: 60, force: force) {
             try await MusicProviderContext.scope(provider) {
-                try await NeteaseAPI.recentSongs(limit: provider == .kugou ? 500 : 100)
+                try await MusicLibrary.recentSongs(limit: provider.descriptor.recentPlaysLimit)
             }
         }
     }
@@ -161,7 +157,7 @@ struct CloudView: View {
 private struct CloudDrive {
     let provider: MusicProvider
     let userID: String
-    let resource: PanelResource<NeteaseAPI.CloudResponse?>
+    let resource: PanelResource<CloudPage?>
     var items: [CloudSongItem] { resource.value?.data ?? [] }
 }
 
@@ -226,49 +222,52 @@ private struct CloudList: View {
         let _ = revision
         let tracks = tracks
         let displayed = sort.tracks(tracks, matching: filter)
-        TrackListScrollView(trackIDs: displayed.map(\.id), style: .compact) {
-            VStack(alignment: .leading, spacing: Theme.Spacing.section) {
-                // A drive still loading keeps its header, so another can be chosen.
-                if provider == nil && isLoading && isEmpty {
-                    MusicLibraryHeaderSkeleton(showsSaveButton: false)
-                } else {
-                    MusicLibraryHeader(title: String(localized: "音乐云盘"), icon: "icloud.fill",
-                                       tracks: tracks, subtitle: subtitle, filter: $filter, sort: $sort,
-                                       uploadTargets: uploadTargets, upload: { pickUploads(to: $0) },
-                                       isUploading: isUploading,
-                                       historySource: $selection, historyProviders: providers,
-                                       historyAll: (String(localized: "全部云盘"), "icloud.fill",
-                                                    String(localized: "云盘来源"), "cloudSourceMenu")) {
-                        player.play(tracks: displayed, source: .cloud, context: .cloud)
-                    }
-                }
-
-                if drives.isEmpty {
-                    EmptyStateView(icon: "icloud", title: "暂无可用的云盘",
-                                   subtitle: "登录网易云音乐、QQ音乐或酷狗音乐后，可在这里查看云盘")
-                        .frame(minHeight: 300)
-                } else if isLoading && isEmpty {
-                    MusicLibraryLoadingView()
-                } else if let error, isEmpty {
-                    ErrorStateView(message: error) { Task { await load() } }
-                } else if isEmpty {
-                    EmptyStateView(icon: "icloud", title: "云盘还没有歌曲",
-                                   subtitle: uploadTargets.isEmpty ? "在音乐平台客户端上传后，可在这里刷新查看" : "在更多操作中上传，将本地音乐添加到云盘")
-                        .frame(minHeight: 300)
+        SongCollectionSplitPage {
+            // A drive still loading keeps its header, so another can be chosen.
+            if provider == nil && isLoading && isEmpty {
+                MusicLibraryHeaderSkeleton(showsSaveButton: false)
+            } else {
+                MusicLibraryHeader(title: String(localized: "音乐云盘"), icon: "icloud.fill",
+                                   tracks: tracks, subtitle: subtitle, filter: $filter, sort: $sort,
+                                   uploadTargets: uploadTargets, upload: { pickUploads(to: $0) },
+                                   isUploading: isUploading,
+                                   historySource: $selection, historyProviders: providers,
+                                   historyAll: (String(localized: "全部云盘"), "icloud.fill",
+                                                String(localized: "云盘来源"), "cloudSourceMenu")) {
+                    player.play(tracks: displayed, source: .cloud, context: .cloud)
                 }
             }
-        } rows: { layout in
-            TrackListView(tracks: displayed, style: trackLayout.usesPanel ? .likedMusic : .compact,
-                          showsLikeButton: !trackLayout.usesPanel, showsAlbumSubtitle: trackLayout.usesPanel,
-                          columns: trackLayout.columns, source: .cloud, context: .cloud,
-                          onDeleteFromCloud: uploadTargets.isEmpty ? nil : { track in
-                              guard deletingIDs.isEmpty, track.provider.supports(.cloudChanges) else { return }
-                              pendingDeletion = track
-                              showsDeleteConfirmation = true
-                          }, layout: layout)
-                .musicLibraryTrackPanel(trackLayout.usesPanel)
-        } footer: {
-            ForEach(drives.filter { $0.provider == .qq }, id: \.userID) { drive in
+        } content: {
+            if drives.isEmpty {
+                EmptyStateView(icon: "icloud", title: "暂无可用的云盘",
+                               subtitle: "登录网易云音乐、QQ音乐或酷狗音乐后，可在这里查看云盘")
+                    .frame(minHeight: 300)
+            } else if isLoading && isEmpty {
+                MusicLibraryLoadingView()
+            } else if let error, isEmpty {
+                ErrorStateView(message: error) { Task { await load() } }
+            } else if isEmpty {
+                EmptyStateView(icon: "icloud", title: "云盘还没有歌曲",
+                               subtitle: uploadTargets.isEmpty ? "在音乐平台客户端上传后，可在这里刷新查看" : "在更多操作中上传，将本地音乐添加到云盘")
+                    .frame(minHeight: 300)
+            } else if displayed.isEmpty && !tracks.isEmpty {
+                EmptyStateView(icon: "magnifyingglass", title: "没有匹配的歌曲",
+                               subtitle: "试试其他歌名、歌手或专辑")
+                    .frame(minHeight: 180)
+            } else if !displayed.isEmpty {
+                MusicTrackPanel(
+                    tracks: displayed,
+                    source: .cloud,
+                    context: .cloud,
+                    showsLikeButton: false,
+                    onDeleteFromCloud: uploadTargets.isEmpty ? nil : { track in
+                        guard deletingIDs.isEmpty, track.provider.supports(.cloudChanges) else { return }
+                        pendingDeletion = track
+                        showsDeleteConfirmation = true
+                    }
+                )
+            }
+            ForEach(drives.filter { $0.provider.descriptor.listsUnmatchedCloudFiles }, id: \.userID) { drive in
                 ForEach(drive.items.filter { $0.simpleSong == nil }) { item in
                     HStack {
                         Label(item.songName ?? String(localized: "云盘文件"), systemImage: "doc")
@@ -279,7 +278,6 @@ private struct CloudList: View {
                     .padding(.vertical, Theme.Spacing.control)
                 }
             }
-            PlayerClearanceSpacer()
         }
         .environment(\.trackVersions, platforms)
         .onReceive(Publishers.MergeMany(drives.map { $0.resource.objectWillChange })) { _ in revision &+= 1 }
@@ -321,7 +319,7 @@ private struct CloudList: View {
     /// The login a cloud write belongs to; results for another login are dropped.
     private func session(_ provider: MusicProvider) -> String? {
         guard let userID = AggregateMode.shared.userID(of: provider) else { return nil }
-        if provider == .netease { return NeteaseClient.shared.authenticationFingerprint.map { "\(userID):\($0)" } }
+        if let fingerprint = provider.descriptor.sessionFingerprint { return fingerprint().map { "\(userID):\($0)" } }
         return "\(provider.rawValue):\(userID)"
     }
 
@@ -345,7 +343,7 @@ private struct CloudList: View {
         defer { uploadingProvider = nil }
         guard target.supports(.cloudChanges) else { return }
         guard let authentication = session(target) else {
-            operationError = NeteaseAPIError.needLogin.localizedDescription
+            operationError = ProviderRequestError.needLogin.localizedDescription
             return
         }
         var completed = 0
@@ -353,7 +351,7 @@ private struct CloudList: View {
         for url in urls {
             guard authentication == session(target) else { break }
             do {
-                try await MusicProviderContext.scope(target) { try await NeteaseAPI.cloudUpload(fileAt: url) }
+                try await MusicProviderContext.scope(target) { try await MusicLibrary.uploadToCloud(fileAt: url) }
                 completed += 1
             } catch is CancellationError {
                 break
@@ -379,11 +377,7 @@ private struct CloudList: View {
         let authentication = session(owner)
         do {
             try await MusicProviderContext.scope(owner) {
-                if owner == .kugou {
-                    try await PlatformMusicAPI.shared.cloudDelete(track: track)
-                } else {
-                    try await NeteaseAPI.cloudDelete(id: item.songId)
-                }
+                try await MusicLibrary.deleteFromCloud(track, cloudSongID: item.songId)
             }
             guard authentication == session(owner) else { return }
             await load(drive)
@@ -406,7 +400,7 @@ private struct CloudList: View {
 
     private func load(_ drive: CloudDrive, force: Bool = true) async {
         await drive.resource.load(lifetime: 300, force: force) {
-            try await MusicProviderContext.scope(drive.provider) { try await NeteaseAPI.cloudSongs() }
+            try await MusicProviderContext.scope(drive.provider) { try await MusicLibrary.cloudSongs() }
         }
     }
 }

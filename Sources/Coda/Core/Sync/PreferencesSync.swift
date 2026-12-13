@@ -40,6 +40,9 @@ final class PreferencesSync {
         needsInitialRead = true
     }
 
+    /// The next round rewrites this device's record even if unchanged.
+    func forcePublication() { lastPublishedPreferences = nil }
+
     func synchronize(reading shouldReadRemote: Bool, repository: SyncRepository, connectionID: UUID, clock: SyncRevisionClock) async throws
     {
         try Task.checkCancellation()

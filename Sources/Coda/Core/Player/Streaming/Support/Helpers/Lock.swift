@@ -1,4 +1,3 @@
-#if os(iOS) || CODA_STREAMING_TESTS
 //
 //  Created by Dimitrios Chatzieleftheriou on 27/10/2020.
 //  Copyright © 2020 Decimal. All rights reserved.
@@ -129,4 +128,3 @@ private class UnfairStorageLock: Lock {
         os_unfair_lock_unlock(unfairLock)
     }
 }
-#endif

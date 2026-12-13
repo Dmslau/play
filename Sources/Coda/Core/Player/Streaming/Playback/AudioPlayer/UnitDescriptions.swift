@@ -1,4 +1,3 @@
-#if os(iOS) || CODA_STREAMING_TESTS
 //
 //  Created by Dimitrios Chatzieleftheriou on 10/06/2020.
 //  Copyright © 2020 Decimal. All rights reserved.
@@ -13,7 +12,9 @@ enum UnitDescriptions {
         #if os(iOS) || os(tvOS)
             desc.componentSubType = kAudioUnitSubType_RemoteIO
         #else
-            desc.componentSubType = kAudioUnitSubType_DefaultOutput
+            // HAL output, unlike DefaultOutput, can be pointed at a chosen
+            // device (`AudioPlayer.setOutputDevice`); it starts on the default.
+            desc.componentSubType = kAudioUnitSubType_HALOutput
         #endif
         desc.componentManufacturer = kAudioUnitManufacturer_Apple
         desc.componentFlags = 0
@@ -21,4 +22,3 @@ enum UnitDescriptions {
         return desc
     }()
 }
-#endif

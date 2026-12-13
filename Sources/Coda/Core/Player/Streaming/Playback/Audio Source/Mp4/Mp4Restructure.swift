@@ -1,4 +1,3 @@
-#if os(iOS) || CODA_STREAMING_TESTS
 //
 //  Created by Dimitrios Chatzieleftheriou on 20/03/2024.
 //  Copyright © 2020 Decimal. All rights reserved.
@@ -279,4 +278,3 @@ final class Mp4Restructure {
         return T(data: data[_offset - sizeOfInteger ..< _offset]).bigEndian
     }
 }
-#endif

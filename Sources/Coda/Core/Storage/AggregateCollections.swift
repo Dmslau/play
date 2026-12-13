@@ -126,11 +126,15 @@ final class AggregateCollections: ObservableObject {
             gate.finish(ticket, success: success)
         }
         let results = await MusicProviderContext.scope(provider) { () -> (Result<[AlbumSummary], Error>?, Result<[ArtistSummary], Error>?) in
-            if provider == .qq, provider != AccountStore.shared.provider, await QQMusicAuth.shared.refreshCredentialIfNeeded() {
-                MusicAccountManager.shared.syncLiveSession(of: .qq)
+            if provider != AccountStore.shared.provider {
+                let before = provider.platform.sessionCredentials
+                await provider.platform.prepareSession()
+                if provider.platform.sessionCredentials != before {
+                    MusicAccountManager.shared.syncLiveSession(of: provider)
+                }
             }
-            async let albums = Self.attempt(provider.supports(.collectionAlbums)) { try await NeteaseAPI.likedAlbums() }
-            async let artists = Self.attempt(provider.supports(.collectionArtists)) { try await NeteaseAPI.likedArtists() }
+            async let albums = Self.attempt(provider.supports(.collectionAlbums)) { try await MusicLibrary.likedAlbums() }
+            async let artists = Self.attempt(provider.supports(.collectionArtists)) { try await MusicLibrary.likedArtists() }
             return await (albums, artists)
         }
         guard gate.accepts(ticket), mode.userID(of: provider) == userID else { return }
@@ -149,7 +153,7 @@ final class AggregateCollections: ObservableObject {
         if failure is CancellationError { return }
         // An expired login says so; other failures keep the generic retry hint.
         library.error = failure.map {
-            $0 is QQMusicSessionError ? $0.localizedDescription : String(localized: "收藏加载失败，请重试")
+            ($0 as? PluginError)?.code == "auth-required" ? $0.localizedDescription : String(localized: "收藏加载失败，请重试")
         }
         libraries[provider] = library
         success = failure == nil

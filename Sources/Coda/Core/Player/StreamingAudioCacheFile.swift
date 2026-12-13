@@ -1,4 +1,3 @@
-#if os(iOS) || CODA_STREAMING_TESTS
 import Foundation
 
 /// Receives only bytes already fetched for playback. Disk work stays off both
@@ -75,4 +74,3 @@ final class StreamingAudioCacheFile: @unchecked Sendable {
         completion(result)
     }
 }
-#endif

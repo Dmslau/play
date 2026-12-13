@@ -9,7 +9,7 @@
 # XcodeGen; it is only needed after editing project.yml, never for CarPlay.
 
 .DEFAULT_GOAL := help
-.PHONY: help configure configure-carplay project build test app ios-test ios-uitest clean
+.PHONY: help configure configure-carplay project build test check-platform app ios-test ios-uitest clean
 
 help: ## Show this help
 	@echo "Coda make targets:"
@@ -30,6 +30,9 @@ build: ## Build the macOS app with SwiftPM
 
 test: ## Run the macOS SwiftPM test suite
 	@swift test
+
+check-platform: ## Fail when shared code gains platform-specific branches
+	@bash Scripts/check-platform-branches.sh
 
 app: ## Build and bundle the macOS .app (Scripts/build-app.sh)
 	@Scripts/build-app.sh $(CONFIG)

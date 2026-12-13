@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 // MARK: - User
 
@@ -36,6 +37,12 @@ struct PlaylistCreator: Codable, Hashable {
         case userId, nickname, avatarUrl
     }
 
+    init(userId: Int, nickname: String, avatarUrl: String? = nil) {
+        self.userId = userId
+        self.nickname = nickname
+        self.avatarUrl = avatarUrl
+    }
+
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         userId = (try? c.decode(Int.self, forKey: .userId)) ?? 0
@@ -62,6 +69,22 @@ struct PlaylistSummary: Codable, Hashable, Identifiable {
     private enum CodingKeys: String, CodingKey {
         case id, name, picUrl, coverImgUrl, playCount, playcount, trackCount
         case copywriter, creator, specialType, privacy, subscribed, updateTime, tracks
+    }
+
+    init(id: Int, name: String, coverURL: String?, playCount: Int = 0, trackCount: Int = 0,
+         updateTime: Int? = nil, copywriter: String? = nil, creator: PlaylistCreator? = nil,
+         specialType: Int = 0, privacy: Int = 0, subscribed: Bool = false) {
+        self.id = id
+        self.name = name
+        self.coverURL = PlaylistCoverSource.firstValid([coverURL])
+        self.playCount = playCount
+        self.trackCount = trackCount
+        self.updateTime = updateTime
+        self.copywriter = copywriter
+        self.creator = creator
+        self.specialType = specialType
+        self.privacy = privacy
+        self.subscribed = subscribed
     }
 
     init(from decoder: Decoder) throws {
@@ -115,7 +138,7 @@ struct PlaylistDetail: Codable, Hashable {
     var name: String
     let coverImgUrl: String?
     let creator: PlaylistCreator?
-    let description: String?
+    var description: String?
     var trackCount: Int
     let playCount: Int
     let subscribedCount: Int
@@ -201,6 +224,18 @@ struct AlbumSummary: Decodable, Hashable, Identifiable {
         let name: String?
     }
 
+    init(id: Int, name: String, picUrl: String?, artistName: String,
+         publishTime: Int = 0, size: Int = 0, subType: String? = nil, alias: [String] = []) {
+        self.id = id
+        self.name = name
+        self.picUrl = picUrl
+        self.artistName = artistName
+        self.publishTime = publishTime
+        self.size = size
+        self.subType = subType
+        self.alias = alias
+    }
+
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(Int.self, forKey: .id)
@@ -276,6 +311,18 @@ struct ArtistSummary: Decodable, Hashable, Identifiable {
         case id, name, picUrl, img1v1Url, cover, avatar, albumSize, musicSize, briefDesc, alias, followed
     }
 
+    init(id: Int, name: String, picUrl: String?, albumSize: Int = 0, musicSize: Int = 0,
+         briefDesc: String? = nil, alias: [String] = [], followed: Bool = false) {
+        self.id = id
+        self.name = name
+        self.picUrl = picUrl
+        self.albumSize = albumSize
+        self.musicSize = musicSize
+        self.briefDesc = briefDesc
+        self.alias = alias
+        self.followed = followed
+    }
+
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(Int.self, forKey: .id)
@@ -304,6 +351,16 @@ struct ToplistItem: Decodable, Hashable, Identifiable {
 
     private enum CodingKeys: String, CodingKey {
         case id, name, coverImgUrl, updateFrequency, tracks, playCount
+    }
+
+    init(id: Int, name: String, coverImgUrl: String?, updateFrequency: String? = nil,
+         tracks: [ToplistTrackPreview] = [], playCount: Int = 0) {
+        self.id = id
+        self.name = name
+        self.coverImgUrl = coverImgUrl
+        self.updateFrequency = updateFrequency
+        self.tracks = tracks
+        self.playCount = playCount
     }
 
     init(from decoder: Decoder) throws {
@@ -342,6 +399,9 @@ struct LyricResponse: Codable {
     let nolyric: Bool?
     let uncollected: Bool?
     var pureMusic: Bool? = nil
+    /// AMLL TTML source. When present it is the timeline's source of truth;
+    /// the LRC/YRC fields are derived from it for raw-text consumers.
+    var ttml: LyricBody? = nil
 }
 
 struct LyricContributor: Codable {
@@ -357,6 +417,8 @@ struct SongURLData: Decodable, Hashable {
     let size: Int
     let type: String?
     private(set) var level: String?
+    /// The level the server named, before Coda checked the file.
+    private(set) var reportedLevel: String?
     let fee: Int
     let freeTrialInfo: FreeTrialInfo?
     let time: Int
@@ -399,6 +461,7 @@ struct SongURLData: Decodable, Hashable {
         size = (try? c.decode(Int.self, forKey: .size)) ?? 0
         type = try? c.decode(String.self, forKey: .type)
         level = try? c.decode(String.self, forKey: .level)
+        reportedLevel = level
         fee = (try? c.decode(Int.self, forKey: .fee)) ?? 0
         freeTrialInfo = try? c.decode(FreeTrialInfo.self, forKey: .freeTrialInfo)
         time = (try? c.decode(Int.self, forKey: .time)) ?? 0
@@ -549,12 +612,16 @@ enum Formatters {
         return String(localized: "\(total / 60) 分钟")
     }
 
+    private static let dayFormatter = OSAllocatedUnfairLock(initialState: {
+        let fmt = DateFormatter()
+        fmt.dateFormat = "yyyy-MM-dd"
+        return fmt
+    }())
+
     static func date(fromMS ms: Int) -> String {
         guard ms > 0 else { return "" }
         let date = Date(timeIntervalSince1970: TimeInterval(ms) / 1000)
-        let fmt = DateFormatter()
-        fmt.dateFormat = "yyyy-MM-dd"
-        return fmt.string(from: date)
+        return dayFormatter.withLock { $0.string(from: date) }
     }
 }
 
@@ -566,6 +633,18 @@ extension String {
         ["douyinpic.com", "byteimg.com", "byteacctimg.com", "douyincdn.com", "bytecdn.cn", "pstatp.com"]
             .contains { host == $0 || host.hasSuffix("." + $0) }
     }
+
+    static func isQQImageHost(_ host: String) -> Bool { host == "y.gtimg.cn" || host.hasSuffix(".qpic.cn") }
+    /// QQ photo templates: `T002R300x300M000<mid>` or the untiered `T002M000<mid>`.
+    static let qqPhotoPattern = #"(T00[12])(?:R\d+x\d+)?(M000)"#
+    /// Square sizes y.gtimg.cn serves for `R<n>x<n>`; 240, 384, 600, 1000… return 404.
+    static let qqImageTiers = [68, 90, 120, 150, 180, 300, 500, 800, 1200, 1500]
+
+    /// The same QQ artwork at any tier, for keys that must not depend on size.
+    static func qqImageIdentityPath(_ path: String) -> String {
+        path.replacingOccurrences(of: qqPhotoPattern, with: "$1$2", options: .regularExpression)
+    }
+
     func resizedImageURL(_ size: Int) -> URL? {
         // A liked-playlist cover keeps its local marker across CDN resizing.
         if let marked = URL(string: self), marked.isLikedPlaylistCover {
@@ -581,18 +660,20 @@ extension String {
                 components.path = segments.joined(separator: "/")
             }
             components.path = components.path.replacingOccurrences(of: "{size}", with: String(size))
-        } else if host == "y.gtimg.cn" || host.hasSuffix(".qpic.cn") {
-            // QQ CDN supports the original T00xM000 resource; bound the local
-            // decode rather than asking for unsupported arbitrary R sizes.
+        } else if Self.isQQImageHost(host), components.path.range(of: Self.qqPhotoPattern, options: .regularExpression) != nil {
+            // The original T00xM000 resource is often 1–2 MB; the CDN only
+            // serves fixed R tiers (others 404), so ask for the smallest
+            // tier that covers the request. It ignores NetEase's `param=`,
+            // which would only split one tier into a cache entry per size.
+            let tier = Self.qqImageTiers.first { $0 >= size } ?? Self.qqImageTiers[Self.qqImageTiers.count - 1]
             components.path = components.path.replacingOccurrences(
-                of: #"(T00[12])R\d+x\d+(M000)"#, with: "$1$2", options: .regularExpression)
+                of: Self.qqPhotoPattern, with: "$1R\(tier)x\(tier)$2", options: .regularExpression)
+            return components.url
         }
         if Self.isByteDanceImageHost(host) {
-            #if os(macOS)
             // Keep the CDN path and query intact; ImageCache uses the local
             // fragment to distinguish decoded sizes of the same response.
             components.fragment = "coda-image-pixels=\(size)"
-            #endif
             return components.url
         }
         // NetEase's imageView pipeline embeds '=' inside query values.
@@ -658,11 +739,80 @@ extension AlbumSummary {
     }
 }
 
+/// A source that answered but serves this account nothing for the song;
+/// the 音源优选 page shows the reason as it is.
+struct PlaybackRestriction: LocalizedError, Sendable {
+    let reason: String
+    var errorDescription: String? { reason }
+}
+
 /// Keep service wording separate from the internal cross-service quality key.
 struct AudioQualityOption: Identifiable, Equatable {
+    /// The tier the source names; asking for it again gets the same stream.
     let quality: AudioQuality
     let title: String
+    /// The tier the stream actually holds, when a check found it below
+    /// `quality`: the source names a tier it does not serve.
+    var actual: AudioQuality? = nil
+    /// The actual tier as titled, e.g. "极高 · 约320 kbps".
+    var actualTitle: String? = nil
+    /// Why the account cannot play this tier, when the source refused it.
+    var restriction: String? = nil
     var id: String { quality.rawValue }
+
+    /// What "best" compares: the tier the file holds, not the one named.
+    var effectiveQuality: AudioQuality { actual ?? quality }
+    var isPlayable: Bool { restriction == nil }
+
+    /// The red line under the option: a refusal, or a named tier the file
+    /// does not hold.
+    var warning: String? {
+        if let restriction { return restriction }
+        guard let actual else { return nil }
+        let title = actualTitle ?? Self.unifiedTitle(quality: actual)
+        return String(localized: "标称音质与实际不符：实际为\(title)")
+    }
+
+    /// The same option, marked as holding `actual` when that is below the
+    /// tier it names.
+    func served(_ actual: AudioQuality?, title actualTitle: String? = nil) -> Self {
+        guard let actual, Self.isBelow(actual, quality) else { return self }
+        var result = self
+        result.actual = actual
+        result.actualTitle = actualTitle ?? Self.unifiedTitle(quality: actual)
+        return result
+    }
+
+    /// The same option, checked against its average bitrate.
+    func checked(bitrate: Double?, estimated: Bool = false) -> Self {
+        guard actual == nil, let ceiling = Self.bitrateCeiling(claimed: quality, bitrate: bitrate) else { return self }
+        return served(ceiling, title: Self.unifiedTitle(quality: ceiling, bitrate: bitrate, estimated: estimated))
+    }
+
+    func restricted(_ reason: String) -> Self {
+        var result = self
+        result.restriction = reason
+        return result
+    }
+
+    static func isBelow(_ actual: AudioQuality, _ claimed: AudioQuality) -> Bool {
+        DownloadSourceSearch.rank(actual) < DownloadSourceSearch.rank(claimed)
+    }
+
+    /// The tier an average bitrate allows when it is below `claimed`: a
+    /// "lossless" stream averaging 320 kbps is not lossless, and a "320k" one
+    /// averaging 128 kbps is not 320k. A FLAC's resolution needs its header,
+    /// so lossless and Hi-Res are not told apart here.
+    static func bitrateCeiling(claimed: AudioQuality, bitrate: Double?) -> AudioQuality? {
+        guard let bitrate = bitrate.flatMap(AudioQualityCheck.bitrateBPS) else { return nil }
+        let lossless = DownloadSourceSearch.rank(claimed) >= DownloadSourceSearch.rank(.lossless)
+        if lossless, bitrate >= 360_000 { return nil }
+        guard let tier = AudioQualityCheck.lossyTier(bitrate: bitrate), isBelow(tier, claimed) else { return nil }
+        return tier
+    }
+
+    /// The default reason for a tier the account may not play.
+    static var noTierPermission: String { String(localized: "当前账号无此音质的播放权限") }
 
     static func qishuiLocal(url: URL, level: String?, duration: TimeInterval) -> Self? {
         guard let level, let quality = AudioQuality(rawValue: level),
@@ -705,22 +855,22 @@ struct AudioQualityOption: Identifiable, Equatable {
     }
 
     /// The unified title from a reported bitrate, or one estimated from size and length.
-    static func unifiedTitle(quality: AudioQuality, reportedBitrate: Double?,
+    static func unifiedTitle(quality: AudioQuality, provider: MusicProvider? = nil, reportedBitrate: Double?,
                              byteCount: Double?, durationSeconds: Double?) -> String {
         let measured = bitrate(reported: reportedBitrate, byteCount: byteCount, durationSeconds: durationSeconds)
-        return unifiedTitle(quality: quality, bitrate: measured?.value, estimated: measured?.estimated ?? false)
+        return unifiedTitle(quality: quality, provider: provider, bitrate: measured?.value, estimated: measured?.estimated ?? false)
     }
 
-    static func unifiedTitle(quality: AudioQuality, bitrate: Double? = nil, estimated: Bool = false) -> String {
-        let name: String
-        switch quality {
-        case .standard: name = "标准"
-        case .higher, .exhigh: name = "高品质"
-        case .lossless: name = "无损"
-        case .hires: name = "高解析度无损"
-        default: return "音质"
-        }
-        return titled(name, bitrate: bitrate, estimated: estimated)
+    /// "母带（蝰蛇超清）· 2304 kbps": the unified name, the platform's own
+    /// name for it when that names a different product, then the bitrate.
+    static func unifiedTitle(quality: AudioQuality, provider: MusicProvider? = nil,
+                             bitrate: Double? = nil, estimated: Bool = false) -> String {
+        titled(branded(quality.displayName, provider.flatMap(quality.brandName)), bitrate: bitrate, estimated: estimated)
+    }
+
+    static func branded(_ name: String, _ brand: String?) -> String {
+        guard let brand, !brand.isEmpty, brand != name else { return name }
+        return String(localized: "\(name)（\(brand)）")
     }
 
     /// "名称 · 320 kbps"; an estimate reads "名称 · 约937.7 kbps".
@@ -735,8 +885,6 @@ struct AudioQualityOption: Identifiable, Equatable {
     static func unified(_ options: [AudioQualityOption]) -> [AudioQualityOption] {
         var result: [AudioQualityOption] = []
         for option in options.sorted(by: { (AudioQuality.allCases.firstIndex(of: $0.quality) ?? 0) < (AudioQuality.allCases.firstIndex(of: $1.quality) ?? 0) }) {
-            guard [.standard, .higher, .exhigh, .lossless, .hires].contains(option.quality) else { continue }
-            if option.quality == .exhigh { result.removeAll { $0.quality == .higher } }
             if !result.contains(where: { $0.quality == option.quality }) { result.append(option) }
         }
         return result

@@ -24,7 +24,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0 # full history: build number = commit count
+          fetch-depth: 0 # full history: build number = 100 + commit count
 
       - name: Check pinned Xcode
         run: |
@@ -75,7 +75,9 @@ jobs:
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
-          echo "BUILD_NUMBER=$(git rev-list --count HEAD)" >> "$GITHUB_ENV"
+          # The public history restarted from a snapshot at 0.1.6; the offset
+          # keeps build numbers above every earlier release.
+          echo "BUILD_NUMBER=$((100 + $(git rev-list --count HEAD)))" >> "$GITHUB_ENV"
 
       - name: Extract release notes from CHANGELOG.md
         run: |

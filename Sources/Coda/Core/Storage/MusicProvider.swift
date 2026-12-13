@@ -3,15 +3,57 @@ import CryptoKit
 import Foundation
 import Security
 
-enum MusicProvider: String, Codable, CaseIterable, Identifiable {
-    case netease, qq, kugou, qishui, bodian
+/// A music platform, by its stable id. Any installed plugin can bring one;
+/// the five ids below are the platforms Coda's data already names (their
+/// songs, playlists and saved accounts keep these ids), not built-in ones.
+/// Encodes as its id, as the enum it replaced did.
+struct MusicProvider: RawRepresentable, Hashable, Codable, Identifiable, Sendable, CustomStringConvertible {
+    let rawValue: String
+
+    /// Nil for an id no platform could have: empty, or outside `[a-z0-9._-]`.
+    init?(rawValue: String) {
+        guard Self.isValid(rawValue) else { return nil }
+        self.rawValue = rawValue
+    }
+
+    private init(known rawValue: String) { self.rawValue = rawValue }
+
+    static func isValid(_ id: String) -> Bool {
+        !id.isEmpty && id.count <= 64 && id.unicodeScalars.allSatisfy {
+            ("a"..."z").contains($0) || ("0"..."9").contains($0) || $0 == "-" || $0 == "_" || $0 == "."
+        }
+    }
+
+    static let netease = MusicProvider(known: "netease")
+    static let qq = MusicProvider(known: "qq")
+    static let kugou = MusicProvider(known: "kugou")
+    static let qishui = MusicProvider(known: "qishui")
+    static let bodian = MusicProvider(known: "bodian")
+
+    /// Platforms Coda's stored data may name from before plugins.
+    static let legacy: [MusicProvider] = [.netease, .qq, .kugou, .qishui, .bodian]
+
+    /// Every platform currently registered, in registration order.
+    static var allCases: [MusicProvider] { PlatformRegistry.providers }
+
+    init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        guard let value = MusicProvider(rawValue: raw) else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Invalid platform id \(raw)"))
+        }
+        self = value
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+
     var id: String { rawValue }
+    var description: String { rawValue }
     var supportsFavoriteChanges: Bool { supports(.favoriteChanges) }
     /// NetEase's playlistChanges covers track edits only; renaming is wired per platform.
-    var supportsPlaylistRename: Bool { self != .netease && supports(.playlistChanges) }
-    var name: String {
-        switch self { case .netease: return "网易云音乐"; case .qq: return "QQ 音乐"; case .kugou: return "酷狗音乐"; case .qishui: return "汽水音乐"; case .bodian: return "波点音乐" }
-    }
+    var supportsPlaylistRename: Bool { descriptor.renamesPlaylists && supports(.playlistChanges) }
 }
 
 /// Readable by networking code without depending on the UI's executor.
@@ -44,11 +86,13 @@ final class MusicProviderContext: @unchecked Sendable {
     /// The platform a request for `id` must use, or nil when it is already current.
     func route(for id: Int?) async -> MusicProvider? {
         guard let id,
-              let owner = await PlatformMusicAPI.shared.provider(ofID: id), owner != current else { return nil }
+              let owner = await PlatformCatalogStore.shared.provider(ofID: id), owner != current else { return nil }
         return owner
     }
     var authenticationKey: String? {
-        "\(current.rawValue):\(ticket):\(current == .netease ? NeteaseClient.shared.authenticationFingerprint ?? "guest" : "platform")"
+        let platform = current
+        let session = platform.descriptor.sessionFingerprint.map { $0() ?? "guest" } ?? "platform"
+        return "\(platform.rawValue):\(ticket):\(session)"
     }
     var ticket: UUID { lock.withLock { revision } }
     func activate(_ value: MusicProvider) {
@@ -82,20 +126,16 @@ final class ProviderCredentialDefaults {
     private let service = CodaIdentity.keychainService("music-accounts")
     private var query: [String: Any] { [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service] }
     private(set) var lastError: OSStatus?
-    #if os(macOS)
     // Providers repeatedly read their defaults during request signing. Ask for
     // each credential once per process, including after cancelled authorization.
     // Successful writes replace this cache so a new login takes effect at once.
     private let credentialLock = NSRecursiveLock()
     private var cachedCredentials: [String: Data] = [:]
     private var attemptedReads: Set<String> = []
-    #endif
     func data(forKey key: String) -> Data? {
-        #if os(macOS)
         credentialLock.lock()
         defer { credentialLock.unlock() }
         if attemptedReads.contains(key) { return cachedCredentials[key] }
-        #endif
         var q = query
         q[kSecAttrAccount as String] = key
         q[kSecReturnData as String] = true
@@ -104,10 +144,8 @@ final class ProviderCredentialDefaults {
         let status = SecItemCopyMatching(q as CFDictionary, &result)
         lastError = status == errSecSuccess ? nil : status
         let data = status == errSecSuccess ? result as? Data : nil
-        #if os(macOS)
         attemptedReads.insert(key)
         cachedCredentials[key] = data
-        #endif
         return data
     }
     func dictionary(forKey key: String) -> [String: Any]? {
@@ -116,15 +154,19 @@ final class ProviderCredentialDefaults {
     }
     func string(forKey key: String) -> String? { data(forKey: key).flatMap { String(data: $0, encoding: .utf8) } }
     @discardableResult func set(_ value: Any, forKey key: String) -> Bool {
-        #if os(macOS)
         credentialLock.lock()
         defer { credentialLock.unlock() }
-        #endif
         let data: Data?
         if let bytes = value as? Data { data = bytes }
         else if let text = value as? String { data = Data(text.utf8) }
         else { data = try? JSONSerialization.data(withJSONObject: value) }
         guard let data else { return false }
+        // Launch re-saves sessions and accounts that did not change; a keychain
+        // write is a blocking round trip to securityd on the main thread.
+        if attemptedReads.contains(key), cachedCredentials[key] == data {
+            lastError = nil
+            return true
+        }
         var q = query
         q[kSecAttrAccount as String] = key
         let attributes = [kSecValueData as String: data]
@@ -135,28 +177,22 @@ final class ProviderCredentialDefaults {
             status = SecItemAdd(q as CFDictionary, nil)
         }
         lastError = status == errSecSuccess ? nil : status
-        #if os(macOS)
         if status == errSecSuccess {
             attemptedReads.insert(key)
             cachedCredentials[key] = data
         }
-        #endif
         return status == errSecSuccess
     }
     func removeObject(forKey key: String) {
-        #if os(macOS)
         credentialLock.lock()
         defer { credentialLock.unlock() }
-        #endif
         var q = query; q[kSecAttrAccount as String] = key
         let status = SecItemDelete(q as CFDictionary)
         lastError = status == errSecSuccess || status == errSecItemNotFound ? nil : status
-        #if os(macOS)
         if status == errSecSuccess || status == errSecItemNotFound {
             attemptedReads.insert(key)
             cachedCredentials[key] = nil
         }
-        #endif
     }
 }
 

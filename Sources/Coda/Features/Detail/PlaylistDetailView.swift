@@ -82,7 +82,8 @@ struct PlaylistDetailView: View {
     /// in the tracks, rather than swapping a skeleton for a different hierarchy.
     private var displayedDetail: PlaylistDetail? {
         if model.loadedScope == account.offlineScope, var detail = model.detail {
-            if provider == .qq, let summary = account.createdPlaylists(on: .qq).first(where: { $0.id == playlistID }) {
+            // A renamed playlist shows its new name before the detail reloads.
+            if let summary = account.createdPlaylists(on: provider).first(where: { $0.id == playlistID }) {
                 detail.name = summary.name
             }
             return detail
@@ -160,7 +161,7 @@ struct PlaylistDetailView: View {
             defer { isRenaming = false }
             do {
                 let verified = try await MusicProviderContext.scope(provider) {
-                    try await PlatformMusicAPI.shared.renamePlaylist(id: playlistID, name: name)
+                    try await PlatformCatalogStore.shared.renamePlaylist(id: playlistID, name: name)
                 }
                 model.detail?.name = verified
                 ToastCenter.shared.show("歌单已重命名")
@@ -174,7 +175,7 @@ struct PlaylistDetailView: View {
         Task {
             defer { isDeleting = false }
             do {
-                try await NeteaseAPI.deletePlaylist(id: playlistID)
+                try await MusicLibrary.deletePlaylist(id: playlistID)
                 await account.refreshLibrary()
                 ToastCenter.shared.show("歌单已删除")
                 if let onDeleted { onDeleted() } else { dismiss() }
@@ -193,12 +194,92 @@ struct PlaylistDetailView: View {
 
     @ViewBuilder
     private var onlineContent: some View {
-        ScenePreservingScrollView {
-            VStack(alignment: .leading, spacing: Theme.Spacing.section) {
-                playlistContents
+        Group {
+            if let detail = displayedDetail {
+                let filteredTracks = model.loadedScope == account.offlineScope ? model.filteredTracks : []
+                let hasSearchQuery = !model.filter.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                SongCollectionSplitPage {
+                    collectionHeader(detail)
+                } content: {
+                    #if os(iOS)
+                    if isSearchActive && !usesPhoneHeader {
+                        HStack(spacing: Theme.Spacing.tight) {
+                            PlaylistSearchField(text: $model.filter, isFocused: $searchFocused)
+                            Button("取消") {
+                                model.filter = ""
+                                searchFocused = false
+                                withAnimation(AppAnimation.standard) { showSearch = false }
+                            }
+                            .buttonStyle(.plain)
+                            .padding(.trailing, Theme.Spacing.small)
+                        }
+                        .frame(height: 52)
+                        .padding(.horizontal, isCompact ? 8 : Theme.Layout.contentInset - 8)
+                        .padding(.top, Theme.Spacing.small)
+                        .transition(.opacity)
+                    }
+
+                    if supportsPlaylistSearch && hasSearchQuery {
+                        HStack {
+                            Text("找到 \(filteredTracks.count) 首匹配歌曲")
+                            if !isSearchActive {
+                                Spacer()
+                                Button("清空搜索") { model.filter = "" }
+                            }
+                        }
+                        .font(Theme.Typography.secondary)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, Theme.Layout.contentInset)
+                        .padding(.top, isCompact ? 0 : Theme.Spacing.component)
+                    }
+                    #endif
+
+                    if hasSearchQuery && filteredTracks.isEmpty && !model.isLoading && !model.isLoadingMore && model.errorMessage == nil {
+                        EmptyStateView(icon: "magnifyingglass", title: "没有匹配的歌曲",
+                                       subtitle: "试试其他歌名、歌手或专辑")
+                            .frame(minHeight: 180)
+                    }
+
+                    if !filteredTracks.isEmpty {
+                        MusicTrackPanel(
+                            tracks: filteredTracks,
+                            source: detail.playSource,
+                            context: .playlist(id: playlistID, name: detail.name),
+                            playbackQueue: playable,
+                            showsLikeButton: !isLikedPlaylist,
+                            removableFromPlaylistID: isOwnPlaylist ? playlistID : nil,
+                            onRemoved: { track in Task { await model.remove(track) } },
+                            recommendationContext: recommendationContext,
+                            onRecommendationReduced: { model.replaceRecommendation($0, with: $1) }
+                        )
+                    }
+
+                    playlistStatus(detail)
+                }
+            } else if model.isLoading {
+                SongCollectionSplitPage {
+                    loadingHeader
+                } content: {
+                    MusicLibraryLoadingView()
+                }
+            } else {
+                ScenePreservingScrollView {
+                    VStack(alignment: .leading, spacing: Theme.Spacing.section) {
+                        if isOffline {
+                            EmptyStateView(icon: "music.note.list", title: "联网后载入歌曲")
+                                .frame(minHeight: 400)
+                        } else {
+                            ErrorStateView(message: model.errorMessage ?? String(localized: "无法加载歌单，请重试")) {
+                                Task { await loadPlaylist() }
+                            }
+                            .frame(minHeight: 400)
+                        }
+                        PlayerClearanceSpacer()
+                    }
+                }
             }
-            .id("playlistTop")
         }
+        .id("playlistTop")
         .loadingCrossfade(model.isLoading)
         .modifier(DetailArtworkBackground(artworkURL: displayedDetail?.coverURL))
         .musicLibraryNavigationTitle(displayedDetail?.name ?? String(localized: "歌单"), enabled: true)
@@ -206,80 +287,6 @@ struct PlaylistDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .scrollDismissesKeyboard(.interactively)
         #endif
-    }
-
-    @ViewBuilder
-    private var playlistContents: some View {
-        if let detail = displayedDetail {
-            let filteredTracks = model.loadedScope == account.offlineScope ? model.filteredTracks : []
-            collectionHeader(detail)
-
-            #if os(iOS)
-            if isSearchActive && !usesPhoneHeader {
-                HStack(spacing: Theme.Spacing.tight) {
-                    PlaylistSearchField(text: $model.filter, isFocused: $searchFocused)
-                    Button("取消") {
-                        model.filter = ""
-                        searchFocused = false
-                        withAnimation(AppAnimation.standard) { showSearch = false }
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.trailing, Theme.Spacing.small)
-                }
-                .frame(height: 52)
-                .padding(.horizontal, isCompact ? 8 : Theme.Layout.contentInset - 8)
-                .padding(.top, Theme.Spacing.small)
-                .transition(.opacity)
-            }
-
-            if supportsPlaylistSearch && !model.filter.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                HStack {
-                    Text("找到 \(filteredTracks.count) 首匹配歌曲")
-                    if !isSearchActive {
-                        Spacer()
-                        Button("清空搜索") { model.filter = "" }
-                    }
-                }
-                .font(Theme.Typography.secondary)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, Theme.Layout.contentInset)
-
-                if filteredTracks.isEmpty && !model.isLoading && !model.isLoadingMore && model.errorMessage == nil {
-                    EmptyStateView(icon: "magnifyingglass", title: "没有匹配的歌曲",
-                                   subtitle: "试试其他歌名、歌手或专辑")
-                        .frame(minHeight: 180)
-                }
-            }
-            #endif
-
-            if !filteredTracks.isEmpty {
-                MusicTrackPanel(
-                    tracks: filteredTracks,
-                    source: detail.playSource,
-                    context: .playlist(id: playlistID, name: detail.name),
-                    playbackQueue: playable,
-                    showsLikeButton: !isLikedPlaylist,
-                    removableFromPlaylistID: isOwnPlaylist ? playlistID : nil,
-                    onRemoved: { track in Task { await model.remove(track) } },
-                    recommendationContext: recommendationContext,
-                    onRecommendationReduced: { model.replaceRecommendation($0, with: $1) }
-                )
-            }
-
-            playlistStatus(detail)
-        } else if model.isLoading {
-            loadingHeader
-            MusicLibraryLoadingView()
-        } else if isOffline {
-            EmptyStateView(icon: "music.note.list", title: "联网后载入歌曲")
-                .frame(minHeight: 400)
-        } else {
-            ErrorStateView(message: model.errorMessage ?? String(localized: "无法加载歌单，请重试")) {
-                Task { await loadPlaylist() }
-            }
-            .frame(minHeight: 400)
-        }
-        PlayerClearanceSpacer()
     }
 
     @ViewBuilder
@@ -316,7 +323,9 @@ struct PlaylistDetailView: View {
             title: detail.name,
             subtitle: detail.creator?.nickname ?? provider.name,
             avatarURL: detail.creator?.avatarUrl,
-            metadataText: "\(detail.trackCount) 首歌曲 · \(Formatters.playCount(detail.playCount)) 次播放",
+            metadataText: detail.playCount > 0
+                ? String(localized: "\(detail.trackCount) 首歌曲 · \(Formatters.playCount(detail.playCount)) 次播放")
+                : String(localized: "\(detail.trackCount) 首歌曲"),
             filter: $model.filter, searchFocused: $searchFocused
         ) {
             detailActions(detail)
@@ -396,7 +405,7 @@ struct PlaylistDetailView: View {
         Task {
             guard let seed = playable.randomElement() else { return }
             do {
-                let tracks = try await NeteaseAPI.intelligenceList(songID: seed.id, playlistID: playlistID)
+                let tracks = try await MusicLibrary.intelligenceList(songID: seed.id, playlistID: playlistID)
                 guard !tracks.isEmpty else {
                     ToastCenter.shared.show(String(localized: "心动模式暂时不可用"))
                     return
@@ -410,10 +419,8 @@ struct PlaylistDetailView: View {
     }
 
     private func canSubscribe(_ detail: PlaylistDetail) -> Bool {
-        provider.supports(.playlistSubscriptions) && account.isLoggedIn(on: provider) && !isOwnPlaylist && !PlatformMusicAPI.shared.isQQRadio(detail.id) &&
-            (provider != .qishui || (detail.qishuiFeed == nil && detail.specialType != 5 &&
-                !PlatformMusicAPI.shared.isQishuiChart(detail.id))) &&
-            (provider != .bodian || PlatformMusicAPI.shared.isBodianCollectible(detail.id))
+        provider.supports(.playlistSubscriptions) && account.isLoggedIn(on: provider) && !isOwnPlaylist &&
+            (provider.platform as? any PlatformPlaylistSubscriptions)?.canSubscribe(to: detail) != false
     }
 
     private func toggleSubscribe(_ detail: PlaylistDetail) {
@@ -424,7 +431,7 @@ struct PlaylistDetailView: View {
         Task {
             defer { isSubscribing = false }
             do {
-                try await NeteaseAPI.subscribePlaylist(id: detail.id, subscribe: target)
+                try await MusicLibrary.subscribePlaylist(id: detail.id, subscribe: target)
                 guard binding == MusicProviderContext.shared.authenticationKey else { return }
                 model.detail?.subscribed = target
                 await account.refreshLibrary()

@@ -63,49 +63,48 @@ struct LikedSongsView: View {
         }.joined(separator: "\n")
         let single = provider.flatMap { _ in shown.first }
 
-        TrackListScrollView(trackIDs: displayed.map(\.id), style: .compact) {
-            VStack(alignment: .leading, spacing: Theme.Spacing.section) {
-                if isLoading && provider == nil {
-                    MusicLibraryHeaderSkeleton(showsSaveButton: false)
-                } else {
-                    MusicLibraryHeader(title: String(localized: "我喜欢的音乐"), icon: "heart.fill",
-                                       tracks: tracks, subtitle: provider?.name ?? String(localized: "全部平台"),
-                                       filter: $filter, sort: $sort,
-                                       historySource: $selection, historyProviders: lists.map(\.provider),
-                                       historyAll: (String(localized: "全部平台"), "heart.fill",
-                                                    String(localized: "红心来源"), "likedSourceMenu")) {
-                        if let single {
-                            player.play(tracks: queue, source: .playlist(single.summary.id),
-                                        context: .playlist(id: single.summary.id, name: single.summary.name))
-                        } else {
-                            player.play(tracks: queue, source: .none)
-                        }
+        SongCollectionSplitPage {
+            if isLoading && provider == nil {
+                MusicLibraryHeaderSkeleton(showsSaveButton: false)
+            } else {
+                MusicLibraryHeader(title: String(localized: "我喜欢的音乐"), icon: "heart.fill",
+                                   tracks: tracks, subtitle: provider?.name ?? String(localized: "全部平台"),
+                                   filter: $filter, sort: $sort,
+                                   historySource: $selection, historyProviders: lists.map(\.provider),
+                                   historyAll: (String(localized: "全部平台"), "heart.fill",
+                                                String(localized: "红心来源"), "likedSourceMenu")) {
+                    if let single {
+                        player.play(tracks: queue, source: .playlist(single.summary.id),
+                                    context: .playlist(id: single.summary.id, name: single.summary.name))
+                    } else {
+                        player.play(tracks: queue, source: .none)
                     }
                 }
-
-                if lists.isEmpty {
-                    EmptyStateView(icon: "heart", title: "暂无喜欢的音乐", subtitle: "登录音乐平台后，可在这里查看各平台的红心歌曲")
-                        .frame(minHeight: 300)
-                } else if isLoading {
-                    MusicLibraryLoadingView()
-                } else if !error.isEmpty, tracks.isEmpty {
-                    ErrorStateView(message: error) { Task { await load(shown) } }
-                } else if tracks.isEmpty {
-                    EmptyStateView(icon: "heart", title: "还没有喜欢的歌曲")
-                        .frame(minHeight: 300)
-                }
             }
-        } rows: { layout in
-            TrackListView(tracks: displayed, style: trackLayout.usesPanel ? .likedMusic : .compact,
-                          showsLikeButton: !trackLayout.usesPanel, showsAlbumSubtitle: trackLayout.usesPanel,
-                          columns: trackLayout.columns,
-                          source: single.map { .playlist($0.summary.id) } ?? .none,
-                          context: single.map { .playlist(id: $0.summary.id, name: $0.summary.name) },
-                          playbackQueue: queue,
-                          layout: layout)
-                .musicLibraryTrackPanel(trackLayout.usesPanel)
-        } footer: {
-            PlayerClearanceSpacer()
+        } content: {
+            if lists.isEmpty {
+                EmptyStateView(icon: "heart", title: "暂无喜欢的音乐", subtitle: "登录音乐平台后，可在这里查看各平台的红心歌曲")
+                    .frame(minHeight: 300)
+            } else if isLoading {
+                MusicLibraryLoadingView()
+            } else if !error.isEmpty, tracks.isEmpty {
+                ErrorStateView(message: error) { Task { await load(shown) } }
+            } else if tracks.isEmpty {
+                EmptyStateView(icon: "heart", title: "还没有喜欢的歌曲")
+                    .frame(minHeight: 300)
+            } else if displayed.isEmpty {
+                EmptyStateView(icon: "magnifyingglass", title: "没有匹配的歌曲",
+                               subtitle: "试试其他歌名、歌手或专辑")
+                    .frame(minHeight: 180)
+            } else {
+                MusicTrackPanel(
+                    tracks: displayed,
+                    source: single.map { .playlist($0.summary.id) } ?? .none,
+                    context: single.map { .playlist(id: $0.summary.id, name: $0.summary.name) },
+                    playbackQueue: queue,
+                    showsLikeButton: false
+                )
+            }
         }
         .environment(\.trackVersions, provider == nil && shown.count > 1 ? Self.platforms(tracks) : [:])
         .loadingCrossfade(isLoading)

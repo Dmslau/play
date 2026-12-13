@@ -12,6 +12,9 @@ struct KaraokeGlyphRenderer {
         /// Outside this span the glyph is wholly unsung or wholly settled.
         let begin: TimeInterval
         let finish: TimeInterval
+        /// Blurred silhouette, rendered once per tile. Applying `setShadow` per
+        /// frame made Core Graphics run a CPU Gaussian blur on the main thread.
+        let glow = GlowCache()
 
         init(image: CGImage, rect: CGRect, timings: [LyricTimingTextAttribute]) {
             self.image = image
@@ -38,6 +41,35 @@ struct KaraokeGlyphRenderer {
             )
         }
     }
+    /// Lazily built, shared by reference so tiles stay immutable values.
+    final class GlowCache {
+        struct Glow { let image: CGImage; let rect: CGRect }
+        private var built = false
+        private var value: Glow?
+
+        func glow(for tile: Tile, blur: CGFloat, scale: CGFloat) -> Glow? {
+            if built { return value }
+            built = true
+            let pad = ceil(blur * 1.5 * scale)
+            let width = Int(ceil(tile.rect.width * scale) + pad * 2)
+            let height = Int(ceil(tile.rect.height * scale) + pad * 2)
+            guard width > 0, height > 0, width < 8192, height < 8192,
+                  let bitmap = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                    bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+            // Drawn in place: Core Graphics culls off-canvas draws together with
+            // their shadow. The glyph ink is covered by the white glyph drawn
+            // on top, or masked with it by the wipe.
+            bitmap.setShadow(offset: .zero, blur: blur * scale, color: CGColor(gray: 1, alpha: 1))
+            bitmap.draw(tile.image, in: CGRect(x: pad, y: pad, width: CGFloat(tile.image.width),
+                                               height: CGFloat(tile.image.height)))
+            guard let image = bitmap.makeImage() else { return nil }
+            let inset = pad / scale
+            value = Glow(image: image, rect: tile.rect.insetBy(dx: -inset, dy: -inset))
+            return value
+        }
+    }
+
     private var lastPhases: [SIMD4<Int16>] = []
     private var cachedScale: CGFloat = 0
     private var tiles: [Tile] = []
@@ -101,7 +133,7 @@ struct KaraokeGlyphRenderer {
 
     /// Covers the glyph with its lift, swell and glow.
     private func paintedRect(_ tile: Tile) -> CGRect {
-        tile.rect.insetBy(dx: -(size * 0.3 + tile.rect.width * 0.04 + 2),
+        tile.rect.insetBy(dx: -(size * 0.38 + tile.rect.width * 0.04 + 2),
                           dy: -(size * 0.37 + tile.rect.height * 0.04 + 2))
     }
 
@@ -130,17 +162,31 @@ struct KaraokeGlyphRenderer {
             context.setAlpha(0.28)
             context.draw(tile.image, in: rect)
             if state.reveal > 0 {
-                context.setAlpha(1)
-                // Shadow is applied to the revealed layer, so unsung ink cannot glow.
-                if state.glow > 0.004 {
-                    context.setShadow(offset: .zero, blur: size * 0.24,
-                                      color: PlatformColor.white.withAlphaComponent(state.glow * 0.65).cgColor)
+                let glow = state.glow > 0.004
+                    ? tile.glow.glow(for: tile, blur: size * 0.24, scale: tileScale) : nil
+                // Glow rect in the same translated/scaled space as `rect`.
+                let glowRect = glow.map {
+                    CGRect(x: $0.rect.minX - tile.rect.midX, y: $0.rect.minY - tile.rect.midY,
+                           width: $0.rect.width, height: $0.rect.height)
                 }
                 if state.reveal >= 1 {
+                    if let glow, let glowRect {
+                        context.setAlpha(CGFloat(state.glow * 0.65))
+                        context.draw(glow.image, in: glowRect)
+                    }
+                    context.setAlpha(1)
                     context.draw(tile.image, in: rect)
                 } else {
+                    // The layer is composited with the alpha current at begin:
+                    // reset it from the 0.28 unsung ink first.
+                    context.setAlpha(1)
                     // Bounded: an open-ended layer covers the whole line per glyph.
-                    context.beginTransparencyLayer(in: rect, auxiliaryInfo: nil)
+                    context.beginTransparencyLayer(in: glowRect ?? rect, auxiliaryInfo: nil)
+                    if let glow, let glowRect {
+                        context.setAlpha(CGFloat(state.glow * 0.65))
+                        context.draw(glow.image, in: glowRect)
+                    }
+                    context.setAlpha(1)
                     context.draw(tile.image, in: rect)
                     context.setBlendMode(.destinationIn)
                     let feather = min(rect.width * 0.45, size * 0.22)

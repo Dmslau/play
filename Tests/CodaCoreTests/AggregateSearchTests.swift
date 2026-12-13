@@ -25,7 +25,7 @@ struct AggregateSearchTests {
         try JSONDecoder().decode(ArtistSummary.self, from: JSONSerialization.data(withJSONObject: ["id": id, "name": name]))
     }
 
-    private func songs(_ tracks: [Track], total: Int? = nil) -> NeteaseAPI.SearchResult {
+    private func songs(_ tracks: [Track], total: Int? = nil) -> SearchPage {
         .init(songs: tracks, albums: nil, artists: nil, playlists: nil,
               songCount: total, albumCount: nil, artistCount: nil, playlistCount: nil)
     }
@@ -93,157 +93,148 @@ struct AggregateSearchTests {
     // MARK: Merging
 
     @Test func sharedSongsMergeAndRiseWhileEachPlatformKeepsItsOwn() async throws {
-        let results: [MusicProvider: [Track]] = [
-            .netease: [try song(1, "枫", ["翻唱"]), try song(2, "枫")],
-            .qq: [try song(-1, "枫", seconds: 276), try song(-2, "枫桥夜泊", ["乙"]), try song(-3, "枫", seconds: 275)],
-        ]
-        let search = AggregateSearch(providers: { [.netease, .qq] }, canPlay: { _ in true }) { provider, _, _, _, _ in
-            songs(results[provider] ?? [])
+        try await TestPlatformRegistry.withDefaults {
+            let results: [MusicProvider: [Track]] = [
+                .netease: [try song(1, "枫", ["翻唱"]), try song(2, "枫")],
+                .qq: [try song(-1, "枫", seconds: 276), try song(-2, "枫桥夜泊", ["乙"]), try song(-3, "枫", seconds: 275)],
+            ]
+            let search = AggregateSearch(providers: { [.netease, .qq] }, canPlay: { _ in true }) { provider, _, _, _, _ in
+                songs(results[provider] ?? [])
+            }
+            let page = try await search.search("枫", .songs, 28, 0)
+            // The merged song shows the first platform in the user's order.
+            #expect(page.songs?.map(\.id) == [2, 1, -2])
+            #expect(page.songCount == 3)
+            #expect(search.versions.songs[2]?.map(\.provider) == [.netease, .qq])
+            #expect(search.versions.songs[1]?.map(\.provider) == [.netease])
         }
-        let page = try await search.search("枫", .songs, 28, 0)
-        // The merged song shows the first platform in the user's order.
-        #expect(page.songs?.map(\.id) == [2, 1, -2])
-        #expect(page.songCount == 3)
-        #expect(search.versions.songs[2]?.map(\.provider) == [.netease, .qq])
-        #expect(search.versions.songs[1]?.map(\.provider) == [.netease])
     }
 
     @Test func aPlayableVersionRepresentsTheSong() async throws {
-        let results: [MusicProvider: [Track]] = [.netease: [try song(1, "枫", fee: 1)], .qq: [try song(-1, "枫")]]
-        let search = AggregateSearch(providers: { [.netease, .qq] }, canPlay: { $0.fee == 0 }) { provider, _, _, _, _ in
-            songs(results[provider] ?? [])
+        try await TestPlatformRegistry.withDefaults {
+            let results: [MusicProvider: [Track]] = [.netease: [try song(1, "枫", fee: 1)], .qq: [try song(-1, "枫")]]
+            let search = AggregateSearch(providers: { [.netease, .qq] }, canPlay: { $0.fee == 0 }) { provider, _, _, _, _ in
+                songs(results[provider] ?? [])
+            }
+            #expect(try await search.search("枫", .songs, 28, 0).songs?.map(\.id) == [-1])
+            #expect(search.versions.songs[-1]?.map(\.item.id) == [-1, 1])
         }
-        #expect(try await search.search("枫", .songs, 28, 0).songs?.map(\.id) == [-1])
-        #expect(search.versions.songs[-1]?.map(\.item.id) == [-1, 1])
     }
 
     @Test func platformOrderPicksAmongVersionsThatCannotPlay() async throws {
-        let results: [MusicProvider: [Track]] = [
-            .netease: [try song(1, "夜曲", fee: 1)],
-            .bodian: [try song(-2, "夜曲", fee: 1)],
-            .qq: [try song(-3, "其他"), try song(-1, "夜曲", fee: 1)],
-        ]
-        let search = AggregateSearch(providers: { [.qq, .bodian, .netease] }, canPlay: { $0.fee == 0 }) { provider, _, _, _, _ in
-            songs(results[provider] ?? [])
+        try await TestPlatformRegistry.withDefaults {
+            let results: [MusicProvider: [Track]] = [
+                .netease: [try song(1, "夜曲", fee: 1)],
+                .bodian: [try song(-2, "夜曲", fee: 1)],
+                .qq: [try song(-3, "其他"), try song(-1, "夜曲", fee: 1)],
+            ]
+            let search = AggregateSearch(providers: { [.qq, .bodian, .netease] }, canPlay: { $0.fee == 0 }) { provider, _, _, _, _ in
+                songs(results[provider] ?? [])
+            }
+            let page = try await search.search("夜曲", .songs, 28, 0)
+            #expect(page.songs?.map(\.id).contains(-1) == true)
+            #expect(search.versions.songs[-1]?.map(\.provider) == [.qq, .bodian, .netease])
         }
-        let page = try await search.search("夜曲", .songs, 28, 0)
-        #expect(page.songs?.map(\.id).contains(-1) == true)
-        #expect(search.versions.songs[-1]?.map(\.provider) == [.qq, .bodian, .netease])
     }
 
     @Test func namesakesOnOnePlatformNeverMerge() async throws {
-        let results: [MusicProvider: [ArtistSummary]] = [
-            .netease: [try artist(1, "张杰"), try artist(2, "张杰")], .qq: [try artist(-1, "張杰")],
-        ]
-        let search = AggregateSearch(providers: { [.netease, .qq] }) { provider, _, _, _, _ in
-            .init(songs: nil, albums: nil, artists: results[provider], playlists: nil,
-                  songCount: nil, albumCount: nil, artistCount: nil, playlistCount: nil)
+        try await TestPlatformRegistry.withDefaults {
+            let results: [MusicProvider: [ArtistSummary]] = [
+                .netease: [try artist(1, "张杰"), try artist(2, "张杰")], .qq: [try artist(-1, "張杰")],
+            ]
+            let search = AggregateSearch(providers: { [.netease, .qq] }) { provider, _, _, _, _ in
+                .init(songs: nil, albums: nil, artists: results[provider], playlists: nil,
+                      songCount: nil, albumCount: nil, artistCount: nil, playlistCount: nil)
+            }
+            #expect(try await search.search("张杰", .artists, 10, 0).artists?.map(\.id) == [1, 2])
+            #expect(search.versions.artists[1]?.map(\.item.id) == [1, -1])
         }
-        #expect(try await search.search("张杰", .artists, 10, 0).artists?.map(\.id) == [1, 2])
-        #expect(search.versions.artists[1]?.map(\.item.id) == [1, -1])
     }
 
     @Test func pagingContinuesEveryPlatformWithoutMovingShownResults() async throws {
-        let search = AggregateSearch(providers: { [.netease, .qq] }, canPlay: { _ in true }) { provider, _, _, limit, offset in
-            let sign = provider == .netease ? 1 : -1
-            let total = provider == .netease ? 40 : 30
-            let range = (offset + 1)..<(min(offset + limit, total) + 1)
-            return songs(try range.map { try song(sign * $0, "歌\(provider.rawValue)\($0)") }, total: total)
+        try await TestPlatformRegistry.withDefaults {
+            let search = AggregateSearch(providers: { [.netease, .qq] }, canPlay: { _ in true }) { provider, _, _, limit, offset in
+                let sign = provider == .netease ? 1 : -1
+                let total = provider == .netease ? 40 : 30
+                let range = (offset + 1)..<(min(offset + limit, total) + 1)
+                return songs(try range.map { try song(sign * $0, "歌\(provider.rawValue)\($0)") }, total: total)
+            }
+            let model = SearchViewModel(query: "歌", supports: { _ in true }) { try await search.search($0, $1, $2, $3) }
+            await model.load(tab: .all)
+            let first = model.songs.map(\.id)
+            #expect(first.count == 28)
+            while model.hasMoreSongs { await model.loadMoreSongs() }
+            #expect(Array(model.songs.map(\.id).prefix(28)) == first)
+            #expect(Set(model.songs.map(\.id)).count == 70)
         }
-        let model = SearchViewModel(query: "歌", supports: { _ in true }) { try await search.search($0, $1, $2, $3) }
-        await model.load(tab: .all)
-        let first = model.songs.map(\.id)
-        #expect(first.count == 28)
-        while model.hasMoreSongs { await model.loadMoreSongs() }
-        #expect(Array(model.songs.map(\.id).prefix(28)) == first)
-        #expect(Set(model.songs.map(\.id)).count == 70)
     }
 
     @Test func oneFailingPlatformLeavesTheOthersAndCanBeRetried() async throws {
-        var qqFails = true
-        let search = AggregateSearch(providers: { [.netease, .qq] }, canPlay: { _ in true }) { provider, _, _, _, _ in
-            if provider == .qq, qqFails { throw Offline() }
-            return songs([try song(provider == .qq ? -1 : 1, "歌\(provider.rawValue)")])
+        try await TestPlatformRegistry.withDefaults {
+            var qqFails = true
+            let search = AggregateSearch(providers: { [.netease, .qq] }, canPlay: { _ in true }) { provider, _, _, _, _ in
+                if provider == .qq, qqFails { throw Offline() }
+                return songs([try song(provider == .qq ? -1 : 1, "歌\(provider.rawValue)")])
+            }
+            let firstPage = try await search.search("歌", .songs, 28, 0)
+            #expect(firstPage.songs?.map(\.id) == [1])
+            #expect(search.failedProviders == [.qq])
+            qqFails = false
+            search.reset()
+            let secondPage = try await search.search("歌", .songs, 28, 0)
+            #expect(secondPage.songs?.map(\.id) == [1, -1])
+            #expect(search.failedProviders.isEmpty)
         }
-        #expect(try await search.search("歌", .songs, 28, 0).songs?.map(\.id) == [1])
-        #expect(search.failedProviders == [.qq])
-        qqFails = false
-        search.reset()
-        #expect(try await search.search("歌", .songs, 28, 0).songs?.map(\.id) == [1, -1])
-        #expect(search.failedProviders.isEmpty)
     }
 
     @Test func everyPlatformFailingIsAnErrorThatRetries() async throws {
-        var fails = true
-        let search = AggregateSearch(providers: { [.netease, .qq] }, canPlay: { _ in true }) { _, _, _, _, _ in
-            if fails { throw Offline() }
-            return songs([try song(1, "歌")])
+        try await TestPlatformRegistry.withDefaults {
+            var fails = true
+            let search = AggregateSearch(providers: { [.netease, .qq] }, canPlay: { _ in true }) { _, _, _, _, _ in
+                if fails { throw Offline() }
+                return songs([try song(1, "歌")])
+            }
+            await #expect(throws: Offline.self) { try await search.search("歌", .songs, 28, 0) }
+            fails = false
+            let recovered = try await search.search("歌", .songs, 28, 0)
+            #expect(recovered.songs?.map(\.id) == [1])
         }
-        await #expect(throws: Offline.self) { try await search.search("歌", .songs, 28, 0) }
-        fails = false
-        #expect(try await search.search("歌", .songs, 28, 0).songs?.map(\.id) == [1])
     }
 
     @Test func aSlowPlatformJoinsLaterWithoutReordering() async throws {
-        var slow: CheckedContinuation<Void, Never>?
-        let search = AggregateSearch(providers: { [.netease, .qq] }, grace: .milliseconds(30), canPlay: { _ in true }) { provider, _, _, _, _ in
-            if provider == .qq {
-                await withCheckedContinuation { slow = $0 }
-                return songs([try song(-1, "歌1"), try song(-2, "别的")], total: 2)
+        try await TestPlatformRegistry.withDefaults {
+            var slow: CheckedContinuation<Void, Never>?
+            let search = AggregateSearch(providers: { [.netease, .qq] }, grace: .milliseconds(30), canPlay: { _ in true }) { provider, _, _, _, _ in
+                if provider == .qq {
+                    await withCheckedContinuation { slow = $0 }
+                    return songs([try song(-1, "歌1"), try song(-2, "别的")], total: 2)
+                }
+                return songs(try (1...28).map { try song($0, "歌\($0)") }, total: 28)
             }
-            return songs(try (1...28).map { try song($0, "歌\($0)") }, total: 28)
+            let first = try await search.search("歌", .songs, 28, 0)
+            #expect(first.songs?.map(\.id) == Array(1...28))
+            #expect(first.songCount == nil)
+            slow?.resume()
+            let next = try await search.search("歌", .songs, 28, 28)
+            #expect(next.songs?.map(\.id) == [-2])
+            #expect(next.songCount == 29)
+            #expect(search.versions.songs[1]?.map(\.provider) == [.netease, .qq])
         }
-        let first = try await search.search("歌", .songs, 28, 0)
-        #expect(first.songs?.map(\.id) == Array(1...28))
-        #expect(first.songCount == nil)
-        slow?.resume()
-        let next = try await search.search("歌", .songs, 28, 28)
-        #expect(next.songs?.map(\.id) == [-2])
-        #expect(next.songCount == 29)
-        #expect(search.versions.songs[1]?.map(\.provider) == [.netease, .qq])
     }
 
     @Test func resultsAreKeptPerKeyword() async throws {
-        var asked: [String] = []
-        let search = AggregateSearch(providers: { [.netease] }, canPlay: { _ in true }) { _, keyword, _, _, _ in
-            asked.append(keyword)
-            return songs([try song(keyword == "a" ? 1 : 2, keyword)])
+        try await TestPlatformRegistry.withDefaults {
+            var asked: [String] = []
+            let search = AggregateSearch(providers: { [.netease] }, canPlay: { _ in true }) { _, keyword, _, _, _ in
+                asked.append(keyword)
+                return songs([try song(keyword == "a" ? 1 : 2, keyword)])
+            }
+            _ = try await search.search("a", .songs, 28, 0)
+            _ = try await search.search("a", .songs, 100, 0)
+            let second = try await search.search("b", .songs, 28, 0)
+            #expect(asked == ["a", "b"])
+            #expect(second.songs?.map(\.id) == [2])
+            #expect(search.versions.songs.keys.sorted() == [2])
         }
-        _ = try await search.search("a", .songs, 28, 0)
-        _ = try await search.search("a", .songs, 100, 0)
-        let second = try await search.search("b", .songs, 28, 0)
-        #expect(asked == ["a", "b"])
-        #expect(second.songs?.map(\.id) == [2])
-        #expect(search.versions.songs.keys.sorted() == [2])
-    }
-
-    // MARK: Playback platforms
-
-    @Test func playbackFindsTheSameRecordingOnce() async throws {
-        let original = try song(1, "枫"), cover = try song(2, "枫", ["浩宇"])
-        let vip = try song(3, "枫", fee: 1), free = try song(4, "枫")
-        var asked: [String] = []
-        let platforms = PlaybackPlatforms(canPlay: { $0.fee == 0 }) { provider, keyword, _, _, _ in
-            asked.append("\(provider.rawValue):\(keyword)")
-            return self.songs([cover, vip, free])
-        }
-        #expect(try await platforms.version(of: original, on: .netease).id == 1)
-        #expect(try await platforms.version(of: original, on: .qq).id == 4)
-        #expect(try await platforms.version(of: original, on: .qq).id == 4)
-        #expect(try await platforms.version(of: free, on: .netease).id == 4)
-        #expect(asked == ["qq:枫 周杰伦"])
-    }
-
-    @Test func playbackRemembersMissingSongsButRetriesFailures() async throws {
-        let original = try song(1, "枫")
-        var results: [Result<[Track], Error>] = [.failure(Offline()), .success([try song(2, "枫 (Live)")])]
-        let platforms = PlaybackPlatforms(canPlay: { _ in true }) { _, _, _, _, _ in
-            self.songs(try results.removeFirst().get())
-        }
-        await #expect(throws: Offline.self) { try await platforms.version(of: original, on: .qq) }
-        #expect(!platforms.isMissing(original, on: .qq))
-        await #expect(throws: PlaybackPlatforms.Failure.self) { try await platforms.version(of: original, on: .qq) }
-        #expect(platforms.isMissing(original, on: .qq))
-        await #expect(throws: PlaybackPlatforms.Failure.self) { try await platforms.version(of: original, on: .qq) }
     }
 }

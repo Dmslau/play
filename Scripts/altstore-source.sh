@@ -32,7 +32,7 @@ if [ -z "$VERSION" ] || [ -z "$IPA" ] || [ -z "$NOTES" ]; then
 fi
 if [ -z "${BUILD_NUMBER:-}" ]; then
   echo "ERROR: set BUILD_NUMBER to the CFBundleVersion of the IPA" >&2
-  echo "       (CI does this with git rev-list --count HEAD)" >&2
+  echo "       (CI uses 100 + git rev-list --count HEAD)" >&2
   exit 1
 fi
 
@@ -83,8 +83,8 @@ NOTES_JSON="$(
 cat <<JSON
 {
   "name": "Coda",
-  "subtitle": "多平台原生音乐客户端 · Native music client",
-  "description": "Coda 是独立维护的原生音乐客户端，支持网易云音乐、QQ 音乐、酷狗音乐与汽水音乐，各平台能力不同。iOS IPA 未签名，需通过适用的侧载签名工具安装。\n\nAn independently maintained native music client for NetEase Cloud Music, QQ Music, KuGou and Qishui. Service capabilities vary. The iOS IPA requires signing before installation.",
+  "subtitle": "原生音乐客户端 · Native music client",
+  "description": "Coda 是独立维护的原生音乐客户端，应用不内置任何音乐平台，平台与音源由用户自行安装的第三方插件提供。iOS IPA 未签名，需通过适用的侧载签名工具安装。\n\nAn independently maintained native music client. No music service is built in; services and audio sources come from third-party plugins you install yourself. The iOS IPA requires signing before installation.",
   "iconURL": "$ICON_URL",
   "website": "https://github.com/$REPO",
   "tintColor": "$TINT",
@@ -94,8 +94,8 @@ cat <<JSON
       "name": "Coda",
       "bundleIdentifier": "$BUNDLE_ID",
       "developerName": "$DEVELOPER_NAME",
-      "subtitle": "多平台原生音乐客户端 · Native music client",
-      "localizedDescription": "原生播放、歌词、歌单与多平台账号管理，各音乐服务支持的功能不同。安装前需对 IPA 签名。\n\nNative playback, lyrics, playlists and multi-provider account management. Sign the IPA with an applicable sideloading tool before installation.",
+      "subtitle": "原生音乐客户端 · Native music client",
+      "localizedDescription": "原生播放、歌词与歌单管理。在「设置 › 插件」安装插件后接入音乐平台，可用功能由插件决定。安装前需对 IPA 签名。\n\nNative playback, lyrics and playlists. Add plugins in Settings to connect music services; available features depend on the plugin. Sign the IPA with an applicable sideloading tool before installation.",
       "iconURL": "$ICON_URL",
       "tintColor": "$TINT",
       "category": "entertainment",

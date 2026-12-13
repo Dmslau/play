@@ -11,11 +11,13 @@ struct OnboardingView: View {
     /// Quits the app on first launch.
     var onDeclineDisclaimer: (() -> Void)? = nil
     var onFinish: () -> Void
+    /// The step and the sign-in belong to the presenter: iOS rebuilds the
+    /// sheet's content when the app comes back from another app.
+    @Binding var index: Int
+    @ObservedObject var login: PlatformLoginSession
 
     @ObservedObject private var account = AccountStore.shared
     @ObservedObject private var manager = MusicAccountManager.shared
-    @State private var isSavingLogin = false
-    @State private var index = 0
 
     private var current: Step { steps.indices.contains(index) ? steps[index] : .signIn }
 
@@ -83,7 +85,7 @@ struct OnboardingView: View {
                 Text("欢迎使用 Coda")
                     .font(.system(size: 26, weight: .bold))
                     .padding(.top, 14)
-                Text("登录音乐平台账号，同步歌单、每日推荐和会员音质。之后可在设置中添加更多账号并随时切换。")
+                Text("登录音乐平台账号，集中管理各平台的歌单与收藏，获取每日推荐和个性化歌单。之后可在设置中添加更多账号并随时切换。")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -92,8 +94,8 @@ struct OnboardingView: View {
                     .padding(.horizontal, 8)
 
                 // Adds the scanned account; signing in flips isLoggedIn, which finishes the guide.
-                PlatformLoginPanel(initialProvider: MusicProvider.allCases[0], addsAccount: true,
-                                   isBusy: $isSavingLogin, onDone: onFinish)
+                PlatformLoginPanel(initialProvider: MusicProvider.allCases.first ?? .netease, addsAccount: true,
+                                   session: login)
                     .frame(maxWidth: 340)
                     .padding(.top, 20)
                     .disabled(manager.isSwitching)
@@ -103,7 +105,7 @@ struct OnboardingView: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .padding(.vertical, 20)
-                    .disabled(isSavingLogin)
+                    .disabled(login.isSaving)
             }
             .padding(.horizontal, 24)
             .padding(.top, 20)
@@ -130,6 +132,8 @@ struct FirstLaunchOnboarding: ViewModifier {
     @AppStorage(Disclaimer.acceptedVersionKey) private var acceptedDisclaimer = 0
     @State private var steps: [OnboardingView.Step] = []
     @State private var isPresented = false
+    @State private var stepIndex = 0
+    @StateObject private var login = PlatformLoginSession()
 
     func body(content: Content) -> some View {
         content
@@ -145,13 +149,19 @@ struct FirstLaunchOnboarding: ViewModifier {
                 steps = pending
                 isPresented = !pending.isEmpty
             }
-            .sheet(isPresented: $isPresented) {
+            .sheet(isPresented: $isPresented, onDismiss: { login.end() }) {
                 OnboardingView(steps: steps,
                                onAcceptDisclaimer: { acceptedDisclaimer = Disclaimer.version },
                                onDeclineDisclaimer: declineHandler,
-                               onFinish: { completed = true; isPresented = false })
+                               onFinish: finish, index: $stepIndex, login: login)
                     .environmentObject(account)
             }
+            .onChange(of: login.isFinished) { if $0 { finish() } }
+    }
+
+    private func finish() {
+        completed = true
+        isPresented = false
     }
 
     /// Declining quits. iOS has no public quit API: return to the Home Screen

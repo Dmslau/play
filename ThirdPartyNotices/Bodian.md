@@ -1,5 +1,7 @@
 # Bodian (波点音乐) protocol reference
 
+> 2026-12-10 起，应用不再内置音乐平台。下文的 `BodianMusicAPI.swift`、`BodianCatalog.swift` 已从本仓库移除，相应实现改写为 `coda-plugins` 仓库的 `bodian` 插件；本仓库只保留 `lrcx` 逐字时间还原（`Sources/Coda/Core/Decryption/LyricDecryption.swift`，改编自 `src/lyrics.cjs`，AGPL-3.0）。以下为历史版本的记录。
+
 Sources:
 
 - [Mintcolour/bodian-music-api](https://github.com/Mintcolour/bodian-music-api), npm package `bodian-music-api@0.1.2`, GNU Affero General Public License, version 3. The package was extracted from [chthollyphile/folia-major](https://github.com/chthollyphile/folia-major) (AGPL-3.0); Coda checked the integration notes in folia-major at `d88a6f0` (`docs/bodian.md`, `sources/bodian`).

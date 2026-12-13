@@ -54,7 +54,14 @@ final class DesktopLyricsController {
     }
 
     func hide() {
+        for observer in observers {
+            NotificationCenter.default.removeObserver(observer)
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+        }
+        observers.removeAll()
         window?.orderOut(nil)
+        window?.contentView = nil
+        window = nil
     }
 
     func sync(with enabled: Bool) {

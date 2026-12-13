@@ -44,13 +44,16 @@ final class IOSUpdater: NSObject, ObservableObject {
             do {
                 let latest = try await ReleaseChecker.latest()
                 if ReleaseChecker.isNewer(latest.version, than: ReleaseChecker.currentVersion) {
+                    RunLog.info(.update, "\(interactive ? "手动" : "自动")检查更新：发现新版本 \(latest.version)")
                     phase = .available(latest)
                     showSheet = true
                 } else {
+                    RunLog.info(.update, "\(interactive ? "手动" : "自动")检查更新：已是最新版本 \(ReleaseChecker.currentVersion)")
                     phase = .upToDate
                     if !interactive { showSheet = false }
                 }
             } catch {
+                RunLog.warning(.update, "检查更新失败：\(RunLog.describe(error))")
                 phase = .failed(error.localizedDescription)
             }
         }

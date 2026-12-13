@@ -8,18 +8,21 @@ struct ScenePreservingScrollView<Content: View>: View {
     var isPrimaryContent = true
     @ViewBuilder var content: () -> Content
     @Environment(\.compactWindowLayout) private var compactWindowLayout
-    #if os(macOS)
     @Environment(\.mainColumnGeometry) private var mainColumnGeometry
+    #if os(macOS)
+    private var allowsChromeOverflow: Bool {
+        !compactWindowLayout && (mainColumnGeometry?.layout.leadingInset ?? 0) > 0
+    }
     #endif
     #if os(iOS)
     @StateObject private var position: SceneScrollPosition
     @Environment(\.sceneScrollStore) private var scrollStore
     @Environment(\.sceneScrollPage) private var scrollPage
     @Environment(\.iPadChrome) private var iPadChrome
-    @Environment(\.mainColumnGeometry) private var mainColumnGeometry
 
     private var allowsChromeOverflow: Bool {
-        UIDevice.current.userInterfaceIdiom == .pad && !compactWindowLayout && iPadChrome == .legacy && mainColumnGeometry != nil
+        UIDevice.current.userInterfaceIdiom == .pad && !compactWindowLayout
+            && iPadChrome == .legacy && (mainColumnGeometry?.layout.leadingInset ?? 0) > 0
     }
 
     /// iOS 16 drops a finger tap inside a nested horizontal scroll view when
@@ -44,6 +47,26 @@ struct ScenePreservingScrollView<Content: View>: View {
     }
     #endif
 
+    /// Leading edge of this scroll view's laid-out frame, in window space.
+    @State private var layoutMinX: CGFloat?
+
+    /// A shelf that starts at the main column's edge scrolls on under the
+    /// floating sidebar. Unclipped drawing alone is not enough: a lazy stack
+    /// keeps only the columns inside the scroll view's own bounds, so one or
+    /// two columns past the column edge the cards under the sidebar vanish.
+    /// Extend the bounds to the window's leading edge and pad the content by
+    /// the same amount: the layout, the content offset and every visible
+    /// position stay as they were. Shelves inset from the column edge (side
+    /// columns, nested panels) keep their frame and never reach over
+    /// siblings. The sidebar is drawn above the whole page and still takes
+    /// every touch on itself.
+    private var leadingChromeOverflow: CGFloat {
+        guard axes == .horizontal, allowsChromeOverflow,
+              let inset = mainColumnGeometry?.layout.leadingInset, inset > 0,
+              let minX = layoutMinX, abs(minX - inset) < 1 else { return 0 }
+        return inset
+    }
+
     init(_ axes: Axis.Set = .vertical, showsIndicators: Bool = true, isPrimaryContent: Bool = true,
          file: StaticString = #fileID, line: UInt = #line,
          @ViewBuilder content: @escaping () -> Content) {
@@ -66,13 +89,35 @@ struct ScenePreservingScrollView<Content: View>: View {
                     allowsChromeOverflow: allowsChromeOverflow))
                 .padding(.vertical, fingerTouchClearance)
                 #endif
+                .padding(.leading, leadingChromeOverflow)
         }
         #if os(iOS)
         .padding(.vertical, -fingerTouchClearance)
+        #endif
+        .padding(.leading, -leadingChromeOverflow)
+        // Measured outside the negative padding: only attach when chrome overflow is active.
+        .modifier(ChromeOverflowMinXReader(enabled: axes == .horizontal && allowsChromeOverflow, layoutMinX: $layoutMinX))
+        #if os(iOS)
         .modifier(IPadScrollOverflow(enabled: allowsChromeOverflow))
         #elseif os(macOS)
-        .modifier(DesktopScrollOverflow(enabled: mainColumnGeometry != nil && !compactWindowLayout))
+        .modifier(DesktopScrollOverflow(enabled: allowsChromeOverflow))
         #endif
+    }
+}
+
+private struct ChromeOverflowMinXReader: ViewModifier {
+    let enabled: Bool
+    @Binding var layoutMinX: CGFloat?
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if enabled {
+            content.onGeometryChange(for: CGFloat?.self) { geometry in
+                geometry.frame(in: .global).minX
+            } action: { layoutMinX = $0 }
+        } else {
+            content
+        }
     }
 }
 

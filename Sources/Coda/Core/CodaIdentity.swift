@@ -11,7 +11,12 @@ enum CodaIdentity {
     }
 
     static var namespace: String { namespace(for: Bundle.main.bundleIdentifier) }
-    static var syncDirectoryName: String { namespace == developmentBundleIdentifier ? "Coda Dev" : "Coda" }
+    /// Development builds may carry a suffixed identifier (`.dev2` on devices);
+    /// all of them share one folder, apart from the release app's.
+    static func syncDirectoryName(for bundleIdentifier: String?) -> String {
+        bundleIdentifier?.hasPrefix(developmentBundleIdentifier) == true ? "Coda Dev" : "Coda"
+    }
+    static var syncDirectoryName: String { syncDirectoryName(for: Bundle.main.bundleIdentifier) }
     static func keychainService(_ purpose: String) -> String { namespace + "." + purpose }
     static var releaseRepository: String {
         Bundle.main.object(forInfoDictionaryKey: "CodaReleaseRepository") as? String ?? "Wow-CaiCai/Coda"

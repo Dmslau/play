@@ -1,5 +1,7 @@
 # qishui-api protocol reference
 
+> 2026-12-10 起，应用不再内置音乐平台。汽水接口、登录与播放协议的 Swift 实现已从本仓库移除，改写为 `coda-plugins` 仓库的 `qishui` 插件；本仓库只保留音频解密（`Sources/Coda/Core/Decryption/QishuiAudio.swift`）和听歌模式图标。以下文件路径和运行时加载说明是历史版本的记录。
+
 Source: https://github.com/guowenye/qishui-api
 
 Reference commit: e409c10fe7441a10d370da7da61d62bbc1e5126c

@@ -85,7 +85,10 @@ import Testing
         let history = LocalPlaybackHistory(file: file)
         await history.load()
         var now: TimeInterval = 0
-        let recorder = LocalHistoryRecorder(history: history, clock: { now })
+        let log = ListeningLog(directory: file.deletingLastPathComponent().appendingPathComponent("log"),
+                               device: .init(id: "test", name: "Test", kind: .other))
+        await log.load()
+        let recorder = LocalHistoryRecorder(history: history, log: log, clock: { now })
 
         recorder.begin(try netease(1))
         for _ in 0..<5 { recorder.sample(position: 0, advancing: false); now += 0.2 }
@@ -100,6 +103,52 @@ import Testing
         recorder.begin(platform(.bodian, id: 2))
         recorder.sample(position: position, advancing: true)
         #expect(history.records == played)
+        await history.waitForPendingWrites()
+        await log.waitForPendingWrites()
+    }
+
+    @Test func listeningIsLoggedPerPlayWithTheTimeHeard() async throws {
+        let file = file()
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let history = LocalPlaybackHistory(file: file)
+        await history.load()
+        let logDirectory = file.deletingLastPathComponent().appendingPathComponent("log")
+        let device = ListeningDevice(id: "test", name: "Test", kind: .other)
+        let log = ListeningLog(directory: logDirectory, device: device)
+        await log.load()
+        var now: TimeInterval = 0
+        let recorder = LocalHistoryRecorder(history: history, log: log, clock: { now })
+        let song = try netease(1)
+
+        func play(_ seconds: Int) {
+            var position: TimeInterval = 0
+            for _ in 0...seconds { recorder.sample(position: position, advancing: true); now += 1; position += 1 }
+        }
+
+        // A skip is not logged.
+        recorder.begin(song); play(3); recorder.finish()
+        #expect(log.events.isEmpty)
+
+        // Long plays are logged while they go on, then completed.
+        recorder.begin(song); play(70)
+        #expect(log.events.count == 1)
+        #expect(log.events[0].seconds >= LocalHistoryRecorder.logInterval)
+        recorder.finish()
+        #expect(log.events.count == 1)
+        #expect(abs(log.events[0].seconds - 70) < 0.01)
+
+        // Playing the song again is a second play.
+        recorder.begin(song); play(40); recorder.checkpoint()
+        #expect(log.events.count == 2)
+        recorder.finish()
+        await log.waitForPendingWrites()
+
+        let reopened = ListeningLog(directory: logDirectory, device: device)
+        await reopened.load()
+        #expect(reopened.events.map(\.trackID) == [1, 1])
+        let allCount = reopened.events.allSatisfy { $0.countsAsPlay }
+        #expect(allCount)
+        #expect(reopened.tracks[1]?.name == "song 1")
         await history.waitForPendingWrites()
     }
 }

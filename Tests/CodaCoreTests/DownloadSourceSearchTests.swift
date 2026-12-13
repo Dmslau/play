@@ -27,9 +27,10 @@ struct DownloadSourceSearchTests {
                                      fileName: "a.js")
         try await store.importScript(Data(Self.script("乙", tokens: [], address: nil).utf8), fileName: "b.js")
         let track = try JSONDecoder().decode(Track.self, from: Data(#"{"id":7,"name":"歌","dt":3000,"ar":[{"id":1,"name":"人"}]}"#.utf8))
-        let search = DownloadSourceSearch(track: track, store: store)
-        search.start()
-        for _ in 0..<1000 where search.isSearching { try await Task.sleep(for: .milliseconds(10)) }
+        let search = DownloadSourceSearch(track: track, store: store, firstFoundOnly: false)
+        // Opening the list asks nothing.
+        #expect(search.sources.allSatisfy { $0.platforms.allSatisfy { $0.rows.allSatisfy { $0.result == nil } } })
+        await search.run()
         #expect(!search.isSearching)
         let first = try #require(search.sources.first { $0.name == "甲" })
         #expect(first.platforms.map(\.code) == ["wy"])
@@ -59,20 +60,19 @@ struct DownloadSourceSearchTests {
         try await store.importScript(Data(Self.script("甲", tokens: ["128k", "320k", "flac"], address: server.url.absoluteString).utf8),
                                      fileName: "a.js")
         let track = try JSONDecoder().decode(Track.self, from: Data(#"{"id":7,"name":"歌","dt":3000,"ar":[{"id":1,"name":"人"}]}"#.utf8))
-        let search = DownloadSourceSearch(track: track, store: store, firstFoundOnly: true)
+        let search = DownloadSourceSearch(track: track, store: store)
         await search.run()
         let rows = try #require(search.sources.first?.platforms.first?.rows)
         #expect(rows.map(\.pin.token) == ["flac", "320k", "128k"])
         guard case .found? = rows[0].result else { Issue.record("the highest tier should be checked"); return }
-        #expect(rows.dropFirst().allSatisfy { if case .failed? = $0.result { return true }; return false })
+        // Lower tiers stay unasked.
+        #expect(rows.dropFirst().allSatisfy { $0.result == nil })
         #expect(server.ranges.count <= 2)
         #expect(search.best?.pin.token == "flac")
     }
 
-    @Test func officialStreamsRankAgainstCustomOnesByTier() {
-        #expect(AutoSourcePreference.officialRank(served: "exhigh", trial: false) == DownloadSourceSearch.rank(.higher))
-        #expect(AutoSourcePreference.officialRank(served: "lossless", trial: true) == -1)
-        #expect(AutoSourcePreference.officialRank(served: nil, trial: false) == -1)
+    @Test func tiersRankInOrder() {
+        #expect(DownloadSourceSearch.rank(.exhigh) > DownloadSourceSearch.rank(.higher))
         #expect(DownloadSourceSearch.rank(.hires) > DownloadSourceSearch.rank(.lossless))
     }
 
@@ -80,9 +80,9 @@ struct DownloadSourceSearchTests {
         #expect(DownloadSourceSearch.tokens(declared: ["320k", "128k", "flac24bit"]) == ["flac24bit", "320k", "128k"])
         #expect(CustomSourcePin.quality(token: "128k") == .standard)
         #expect(CustomSourcePin.quality(token: "flac24bit") == .hires)
-        var query = UnblockQuery(origin: .qq, title: "歌", artists: [], album: "", durationMS: 1000, neteaseID: 1)
-        #expect(DownloadSourceSearch.platforms(for: query, declared: ["wy": [], "tx": [], "kw": []]) == ["tx", "wy"])
-        query.kuwoID = "9"
+        var query = AudioSourceQuery(origin: .qq, title: "歌", artists: [], album: "", durationMS: 1000, neteaseID: 1)
+        #expect(DownloadSourceSearch.platforms(for: query, declared: ["wy": [], "tx": [], "kw": []]) == ["tx", "wy", "kw"])
+        query.reference = .bodian(BodianTrackReference(musicID: "9"))
         #expect(DownloadSourceSearch.platforms(for: query, declared: ["wy": [], "tx": [], "kw": []]) == ["tx", "wy", "kw"])
     }
 }

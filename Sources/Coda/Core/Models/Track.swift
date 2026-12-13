@@ -85,7 +85,7 @@ struct Track: Codable, Hashable, Identifiable {
         trackNo = 0
         disc = nil
         noCopyright = false
-        isCloud = song.kugouCloud != nil
+        isCloud = song.kugou?.cloud != nil
         embeddedPrivilege = nil
     }
 
@@ -94,7 +94,7 @@ struct Track: Codable, Hashable, Identifiable {
         id = try c.decode(Int.self, forKey: .id)
         name = (try? c.decode(String.self, forKey: .name)) ?? ""
         platformSong = try c.decodeIfPresent(ProviderSong.self, forKey: .platformSong)
-        let kugouRefs = platformSong.flatMap { $0.source == .kugou ? PlatformMusicAPI.kugouReferences($0) : nil }
+        let kugouRefs = platformSong.flatMap { $0.source == .kugou ? Self.legacyKugouCredits(of: $0) : nil }
         artists = kugouRefs?.0 ?? (try? c.decode([ArtistRef].self, forKey: .ar))
             ?? (try? c.decode([ArtistRef].self, forKey: .artists)) ?? []
         album = kugouRefs?.1 ?? (try? c.decode(AlbumRef.self, forKey: .al))
@@ -199,8 +199,8 @@ extension Track {
     var musicShareURL: URL? {
         guard let song = platformSong else { return URL(string: "https://music.163.com/#/song?id=\(id)") }
         if song.source == .qishui, let id = song.qishui?.trackID { return URL(string: "https://music.douyin.com/qishui/share/track?track_id=\(id)") }
-        if song.source == .qq, let mid = song.qqMid { return URL(string: "https://y.qq.com/n/ryqq/songDetail/\(mid)") }
-        if song.source == .kugou, let hash = song.kugouHash { return URL(string: "https://www.kugou.com/song/#hash=\(hash)") }
+        if let mid = song.qq?.mid { return URL(string: "https://y.qq.com/n/ryqq/songDetail/\(mid)") }
+        if let hash = song.kugou?.hash { return URL(string: "https://www.kugou.com/song/#hash=\(hash)") }
         // Bodian serves Kuwo's catalog under the same music ids.
         if song.source == .bodian, let id = song.bodian?.musicID { return URL(string: "https://www.kuwo.cn/play_detail/\(id)") }
         return nil
@@ -209,7 +209,7 @@ extension Track {
 
 extension Track {
     func playbackURL(_ address: String) -> URL? {
-        if platformSong?.source == .qishui, let url = URL(string: address), let local = QishuiAudio.localURL(url) {
+        if platformSong?.source == .qishui, let url = URL(string: address), let local = ContentDecryption.qishuiLocalFile(url) {
             return local
         }
         return remotePlaybackURL(address)
@@ -222,5 +222,16 @@ extension Track {
         let value = (platformSong?.source ?? .netease) != .netease ? address : address.replacingOccurrences(of: "http://", with: "https://")
         guard let url = URL(string: value), ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host != nil else { return nil }
         return url
+    }
+
+    /// KuGou credits artists by name: derive stable artist/album refs for legacy decoded tracks.
+    static func legacyKugouCredits(of song: ProviderSong) -> ([ArtistRef], AlbumRef) {
+        let artists = song.artists.split(separator: "/").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.map {
+            ArtistRef(id: PlatformCatalogStore.identifier(provider: .kugou, kind: "artist", value: $0), name: $0)
+        }
+        let value = song.kugou?.albumID.flatMap { $0.isEmpty || $0 == "0" ? nil : $0 } ?? "name:\(song.artists):\(song.album)"
+        let album = AlbumRef(id: song.album.isEmpty ? 0 : PlatformCatalogStore.identifier(provider: .kugou, kind: "album", value: value),
+                             name: song.album, picUrl: song.coverURL?.absoluteString)
+        return (artists, album)
     }
 }

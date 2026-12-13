@@ -11,19 +11,27 @@ import SwiftUI
 struct CurrentPlaybackDeviceButton: View {
     var showsName = true
     var tint: Color = .white.opacity(0.85)
+    var iconSize: CGFloat = 19
+    var controlWidth: CGFloat = 44
+    var controlHeight: CGFloat = 44
+    var iconHorizontalOffset: CGFloat? = nil
     @State private var deviceName = ""
     @State private var deviceSymbol = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
     #if targetEnvironment(simulator)
     @State private var showsSimulatorRouteNotice = false
     #endif
 
+    private var resolvedOffset: CGFloat {
+        iconHorizontalOffset ?? (showsName ? 0 : 4)
+    }
+
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: deviceSymbol)
-                .frame(width: 24)
-                .font(.system(size: 19, weight: .medium))
-                // Balance visible gaps beside the wider transport glyphs.
-                .offset(x: showsName ? 0 : 4)
+                .frame(width: min(24, controlWidth))
+                .font(.system(size: iconSize, weight: .medium))
+                // Balance visible gaps beside the wider transport glyphs unless overridden.
+                .offset(x: resolvedOffset)
             if showsName {
                 Text(deviceName)
                     .font(.system(size: 13, weight: .medium))
@@ -33,7 +41,7 @@ struct CurrentPlaybackDeviceButton: View {
         }
         .foregroundStyle(tint)
         .padding(.horizontal, showsName ? 8 : 0)
-        .frame(minWidth: 44, maxWidth: showsName ? nil : 44, minHeight: 44)
+        .frame(minWidth: controlWidth, maxWidth: showsName ? nil : controlWidth, minHeight: controlHeight)
         .accessibilityHidden(true)
         .overlay {
             #if targetEnvironment(simulator)
@@ -523,16 +531,24 @@ enum SoundSettings {
 struct CurrentPlaybackDeviceButton: View {
     var showsName = true
     var tint: Color = .white.opacity(0.85)
+    var iconSize: CGFloat = 19
+    var controlWidth: CGFloat = 44
+    var controlHeight: CGFloat = 44
+    var iconHorizontalOffset: CGFloat? = nil
     @ObservedObject private var controller = AudioOutputController.shared
     @State private var isPresented = false
+
+    private var resolvedOffset: CGFloat {
+        iconHorizontalOffset ?? (showsName ? 0 : 4)
+    }
 
     var body: some View {
         Button { isPresented.toggle() } label: {
             HStack(spacing: 8) {
                 Image(systemName: controller.isRoutedAway ? "hifispeaker" : "laptopcomputer")
-                    .frame(width: 24)
-                    .font(.system(size: 19, weight: .medium))
-                    .offset(x: showsName ? 0 : 4)
+                    .frame(width: min(24, controlWidth))
+                    .font(.system(size: iconSize, weight: .medium))
+                    .offset(x: resolvedOffset)
                 if showsName {
                     Text(controller.currentDisplayName)
                         .font(.system(size: 13, weight: .medium))
@@ -542,7 +558,7 @@ struct CurrentPlaybackDeviceButton: View {
             }
             .foregroundStyle(tint)
             .padding(.horizontal, showsName ? 8 : 0)
-            .frame(minWidth: 44, maxWidth: showsName ? nil : 44, minHeight: 44)
+            .frame(minWidth: controlWidth, maxWidth: showsName ? nil : controlWidth, minHeight: controlHeight)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

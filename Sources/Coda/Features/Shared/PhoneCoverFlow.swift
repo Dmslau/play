@@ -1,5 +1,8 @@
 import QuartzCore
 import SwiftUI
+#if os(macOS)
+import AppKit
+#endif
 
 /// The landscape bar and back button are the main window's, drawn above Cover Flow so
 /// they stay put while it is pushed in and out. While a row is up they act through it.
@@ -9,6 +12,8 @@ final class CoverFlowControls {
     private(set) var select: ((LandscapeShortcut) -> Void)?
     private(set) var back: (() -> Void)?
     private var owner: UUID?
+
+    var isAttached: Bool { owner != nil }
 
     func attach(_ owner: UUID, select: @escaping (LandscapeShortcut) -> Void, back: (() -> Void)?) {
         self.owner = owner
@@ -21,6 +26,42 @@ final class CoverFlowControls {
         self.owner = nil
         select = nil
         back = nil
+    }
+}
+
+/// Which way pages are being pushed. It rests at forward, as for a page pushed by a tap.
+enum PageSlideDirection {
+    /// For what comes in. Rests at forward once a push is over.
+    nonisolated(unsafe) static var forward = true
+    /// For what goes out: the last push's direction, never reset, since a view on its
+    /// way out may still be moving when the next update comes.
+    nonisolated(unsafe) static var leavingForward = true
+}
+
+/// Pushes Cover Flow in or out as one piece. The side is read on every frame,
+/// not baked into the transition: a view on its way out keeps the transition it had
+/// before the change, which would send it the way the previous push went.
+struct CoverFlowPush: GeometryEffect {
+    /// Cover Flow pushes its own picture away with Core Animation (`CoverFlowOverlay.exit`):
+    /// the view on its way out then only stays in place until the push is over.
+    /// The Cover Flow doing so, while it does.
+    nonisolated(unsafe) static var drawnByLayer: UUID?
+
+    /// 0 in place, 1 a full width aside.
+    var phase: CGFloat
+    let leaving: Bool
+
+    var animatableData: CGFloat {
+        get { phase }
+        set { phase = newValue }
+    }
+
+    func effectValue(size: CGSize) -> ProjectionTransform {
+        guard Self.drawnByLayer == nil else { return ProjectionTransform() }
+        // Going forward it comes in from the right and leaves to the left; back, the reverse.
+        let forward = leaving ? PageSlideDirection.leavingForward : PageSlideDirection.forward
+        let side: CGFloat = forward == leaving ? -1 : 1
+        return ProjectionTransform(CGAffineTransform(translationX: side * phase * size.width, y: 0))
     }
 }
 
@@ -37,22 +78,12 @@ extension EnvironmentValues {
 }
 
 extension View {
-    /// Offers a detail page's songs to Cover Flow, for when the phone is turned.
-    @ViewBuilder
+    /// Offers a detail page's songs to Cover Flow across iPhone, iPad, and Mac.
     func phoneCoverFlow(title: String, tracks: [Track], isLoading: Bool, cover: String?, source: PlaySource, context: PlayContext?) -> some View {
-        #if os(iOS)
-        if UIDevice.current.userInterfaceIdiom == .phone {
-            modifier(PhoneFlowPublisher(songs: .init(title: title, tracks: tracks, isLoading: isLoading, cover: cover, source: source, context: context)))
-        } else {
-            self
-        }
-        #else
-        self
-        #endif
+        modifier(CoverFlowSongsPublisher(songs: .init(title: title, tracks: tracks, isLoading: isLoading, cover: cover, source: source, context: context)))
     }
 }
 
-#if os(iOS)
 struct PhoneFlowSongs: Equatable {
     /// Shown centered above the row.
     let title: String
@@ -71,7 +102,7 @@ final class PhoneFlowCenter: ObservableObject {
     static let shared = PhoneFlowCenter()
     @Published private(set) var songs: [Destination: PhoneFlowSongs] = [:]
     /// Where each row stopped.
-    var focus: [PhoneCoverFlow.Page: String] = [:]
+    var focus: [CoverFlowOverlay.Page: String] = [:]
     private var order: [Destination] = []
     private var cards: [Destination: [CoverFlowItem]] = [:]
 
@@ -99,7 +130,7 @@ final class PhoneFlowCenter: ObservableObject {
     }
 }
 
-private struct PhoneFlowPublisher: ViewModifier {
+private struct CoverFlowSongsPublisher: ViewModifier {
     let songs: PhoneFlowSongs
     @Environment(\.pushedDestination) private var destination
 
@@ -115,10 +146,12 @@ private struct PhoneFlowPublisher: ViewModifier {
     }
 }
 
-/// Turning the phone lays the current page out as Cover Flow over the whole screen:
-/// the playlists of 我的, the albums of 我的收藏, or the songs of a playlist, an album,
-/// 最近播放 or 音乐云盘.
-struct PhoneCoverFlow: View {
+typealias PhoneCoverFlow = CoverFlowOverlay
+
+/// Full-canvas Cover Flow over the active tab or pushed detail page:
+/// the playlists of 音乐库, the albums of 我的收藏, or the songs of a playlist,
+/// an album, 最近播放, 已下载, or 音乐云盘. Shared by iPhone landscape, iPad, and Mac.
+struct CoverFlowOverlay: View {
     enum Page: Hashable {
         case playlists, albums
         case songs(Destination)
@@ -137,11 +170,18 @@ struct PhoneCoverFlow: View {
                 // 聚合首页的歌曲列表与歌单页一致；歌单、专辑和歌手宫格仍是普通页面。
                 switch page {
                 case .daily, .liked: self = .songs(path[path.count - 1])
-                case .discovery(_, let slot) where slot.showsSongRows: self = .songs(path[path.count - 1])
+                case .discovery(let provider, let slot) where provider.showsSongRows(slot): self = .songs(path[path.count - 1])
                 default: return nil
                 }
             default: return nil
             }
+        }
+
+        /// Whether the given navigation state currently has a Cover Flow row to show.
+        @MainActor
+        static func isAvailable(tab: IOSTab, path: [Destination], collectionsTab: CollectionsPage.Tab) -> Bool {
+            guard let page = Page(tab: tab, path: path) else { return false }
+            return page != .albums || collectionsTab == .albums
         }
     }
 
@@ -157,6 +197,18 @@ struct PhoneCoverFlow: View {
     var onLeaveShortcut: (LandscapeShortcut) -> Void = { _ in }
     /// The row a shortcut would lead to, if any.
     var pageAfter: (LandscapeShortcut) -> Page? = { _ in nil }
+    /// iPhone only displays Cover Flow when turned sideways; iPad and Mac are width-driven.
+    var requiresLandscape = true
+    /// Hide status bar and home indicator on iPhone landscape; keep them visible on iPad.
+    var hidesSystemOverlays = true
+    /// Slide in on mount (navigation transition); set false for an in-place style toggle.
+    var animatesEntrySlide = true
+    /// Top padding for the centered page title, aligned with the top floating controls.
+    var topInset: CGFloat = 6
+    /// Horizontal margin reserved on each side of the title for top floating controls.
+    var titleHorizontalInset: CGFloat = LandscapeChromeBar.sideInset + 56
+    /// Height reserved below the row for the floating chrome bar.
+    var bottomInset: CGFloat = LandscapeChromeBar.height + LandscapeChromeBar.bottomInset
 
     @ObservedObject private var center = PhoneFlowCenter.shared
     @ObservedObject private var collectionsPage = CollectionsPage.shared
@@ -164,6 +216,7 @@ struct PhoneCoverFlow: View {
     @ObservedObject private var mode = AggregateMode.shared
     @EnvironmentObject private var account: AccountStore
     @Environment(\.openDestination) private var openDestination
+    @AppStorage(LibraryPlaylistOrder.storageKey) private var storedPlaylistOrder = ""
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.displayScale) private var displayScale
@@ -181,16 +234,17 @@ struct PhoneCoverFlow: View {
     @State private var hidesFloor = false
     @State private var controlsOwner = UUID()
 
-    private static let barHeight = LandscapeChromeBar.height
-    private static let barInset = LandscapeChromeBar.bottomInset
-
     private var displayed: Page { shown ?? page }
+
+    private func canDisplay(in size: CGSize) -> Bool {
+        size.width > 0 && size.height > 0 && (!requiresLandscape || size.width > size.height)
+    }
 
     var body: some View {
         GeometryReader { proxy in
-            let isLandscape = proxy.size.width > proxy.size.height
+            let active = canDisplay(in: proxy.size)
             ZStack {
-                if isLandscape {
+                if active {
                     let items = items(of: displayed)
                     // Empty and loading rows stay in Cover Flow; only 我的收藏's other tabs have none.
                     if hasRow(displayed) || isTurning {
@@ -206,15 +260,22 @@ struct PhoneCoverFlow: View {
                 }
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
-            .onAppear { size = proxy.size }
+            .onAppear {
+                size = proxy.size
+                if animatesEntrySlide && !reduceMotion && turn == nil && !flip.isActive && canDisplay(in: proxy.size) {
+                    shown = page
+                    enter(in: proxy.size)
+                }
+            }
             .onChange(of: proxy.size) { next in
-                // A turned phone lays everything out anew.
+                // A turned phone or resized window lays everything out anew.
                 size = next
                 settle(on: displayed)
             }
         }
         .ignoresSafeArea()
         .onAppear {
+            guard turn == nil && !flip.isActive else { return }
             settle(on: page)
             enter()
         }
@@ -223,6 +284,7 @@ struct PhoneCoverFlow: View {
             if isTurning { mount(next) } else { settle(on: next) }
         }
         .onDisappear {
+            CoverFlowControls.shared.detach(controlsOwner)
             // Pushed away by its own picture, which goes with this view; the push's
             // task lets go of the transition once it is over.
             guard CoverFlowPush.drawnByLayer != controlsOwner else { return }
@@ -231,17 +293,25 @@ struct PhoneCoverFlow: View {
         }
     }
 
+    @ViewBuilder
     private func flow(_ items: [CoverFlowItem]) -> some View {
         flowContent(items)
             .clipped()
-            .statusBarHidden()
-            .persistentSystemOverlays(.hidden)
+            .modifier(CoverFlowSystemOverlayModifier(hides: hidesSystemOverlays))
             .transition(.opacity)
             .onAppear {
                 // A search field underneath must not keep the keyboard up.
-                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                dismissUnderlyingFocus()
             }
             .onDisappear { CoverFlowControls.shared.detach(controlsOwner) }
+    }
+
+    private func dismissUnderlyingFocus() {
+        #if os(iOS)
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        #elseif os(macOS)
+        NSApp.keyWindow?.makeFirstResponder(nil)
+        #endif
     }
 
     /// Hands the main window's bar and back button what they do while this row is up.
@@ -257,7 +327,7 @@ struct PhoneCoverFlow: View {
                 if hidesRow {
                     Color.clear
                 } else if !items.isEmpty {
-                    CoverFlowView(items: items, initial: initial(of: displayed), bottomInset: Self.barHeight + Self.barInset,
+                    CoverFlowView(items: items, initial: initial(of: displayed), bottomInset: bottomInset,
                                   showsControls: !isTurning, onFocus: focus, onPlay: play, onOpen: open)
                         .allowsHitTesting(!isTurning)
                 } else if !isTurning {
@@ -275,18 +345,19 @@ struct PhoneCoverFlow: View {
         }
     }
 
-    /// The page's name, centered at the top, level with the main window's back button.
+    /// The page's name, centered at the top, level with the main window's top floating controls.
     /// Shown and hidden with the caption under the covers: hidden while the picture is
     /// pushed or turned in, back in the same transaction that hands over to the live row.
     private var titleBar: some View {
-        Text(title(of: displayed))
+        let rowHeight: CGFloat = FloatingGlassCircleButton.defaultDiameter
+        return Text(title(of: displayed))
             .font(.system(size: 17, weight: .semibold))
             .foregroundStyle(.primary)
             .lineLimit(1)
             .truncationMode(.tail)
-            .frame(height: 44)
-            .padding(.horizontal, LandscapeChromeBar.sideInset + 56)
-            .padding(.top, 6)
+            .frame(height: rowHeight)
+            .padding(.horizontal, titleHorizontalInset)
+            .padding(.top, topInset)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .opacity(hidesRow || isTurning ? 0 : 1)
             .allowsHitTesting(false)
@@ -326,13 +397,13 @@ struct PhoneCoverFlow: View {
         isWaiting = false
         let row = items(of: displayed)
         let index = row.firstIndex { $0.id == lastFocus(on: displayed) } ?? 0
-        guard size.width > size.height, !reduceMotion else {
+        guard canDisplay(in: size), !reduceMotion else {
             flip.end()
             return navigate()
         }
         // The row stays as it is until the next one is ready, then both move together.
         flip.holdOut(row: row, index: index, forward: forward, size: size,
-                     bottomInset: Self.barHeight + Self.barInset, scale: displayScale,
+                     bottomInset: bottomInset, scale: displayScale,
                      floor: CoverFlowReflection.floor(colorScheme))
         isTurning = true
         hidesRow = true
@@ -350,19 +421,35 @@ struct PhoneCoverFlow: View {
     /// Cover Flow brought up over an ordinary page, as a tab or a page pushed on: the floor
     /// and row come in from the side the page does. The live row is hidden meanwhile and
     /// takes over, at the same place, once the picture is in.
-    private func enter() {
-        guard !reduceMotion, UIDevice.current.userInterfaceIdiom == .phone else { return }
-        isTurning = true
-        hidesRow = true
-        hidesFloor = true
+    private func enter(in knownSize: CGSize? = nil) {
+        guard !reduceMotion, animatesEntrySlide else { return }
+        var still = Transaction()
+        still.disablesAnimations = true
+        withTransaction(still) {
+            isTurning = true
+            hidesRow = true
+            hidesFloor = true
+        }
+        if let knownSize, canDisplay(in: knownSize) {
+            let cards = items(of: displayed)
+            flip.enter(row: cards, index: cards.isEmpty ? 0 : start(of: displayed, in: cards),
+                       forward: PageSlideDirection.forward, size: knownSize,
+                       bottomInset: bottomInset, scale: displayScale,
+                       floor: CoverFlowReflection.floor(colorScheme))
+            turn = Task {
+                guard await pause(CoverFlowFlip.Timing.slide + 0.02) else { return }
+                await handOver()
+            }
+            return
+        }
         turn = Task {
             // The size is known once laid out.
             guard await pause(0) else { return }
-            guard size.width > size.height else { return await handOver() }
+            guard canDisplay(in: size) else { return await handOver() }
             let cards = items(of: displayed)
             flip.enter(row: cards, index: cards.isEmpty ? 0 : start(of: displayed, in: cards),
                        forward: PageSlideDirection.forward, size: size,
-                       bottomInset: Self.barHeight + Self.barInset, scale: displayScale,
+                       bottomInset: bottomInset, scale: displayScale,
                        floor: CoverFlowReflection.floor(colorScheme))
             guard await pause(CoverFlowFlip.Timing.slide + 0.02) else { return }
             await handOver()
@@ -449,7 +536,7 @@ struct PhoneCoverFlow: View {
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(.secondary)
             }
-            .padding(.bottom, Self.barHeight + Self.barInset)
+            .padding(.bottom, bottomInset)
             .accessibilityElement(children: .combine)
         }
     }
@@ -477,12 +564,12 @@ struct PhoneCoverFlow: View {
             row = [resting]
             index = 0
         }
-        guard size.width > size.height, row.indices.contains(index) else { return navigate() }
+        guard canDisplay(in: size), row.indices.contains(index) else { return navigate() }
         let known = items(of: next)
         let back = known.isEmpty ? row[index] : known[start(of: next, in: known)]
         if !reduceMotion {
             flip.begin(row: row, index: index, back: back, forward: forward, size: size,
-                       bottomInset: Self.barHeight + Self.barInset, scale: displayScale,
+                       bottomInset: bottomInset, scale: displayScale,
                        floor: CoverFlowReflection.floor(colorScheme))
         }
         isTurning = true
@@ -522,14 +609,14 @@ struct PhoneCoverFlow: View {
         guard !isTurning || isWaiting else { return }
         turn?.cancel()
         isWaiting = false
-        guard size.width > size.height, !reduceMotion else {
+        guard canDisplay(in: size), !reduceMotion else {
             flip.end()
             return navigate()
         }
         let row = items(of: displayed)
         let index = row.firstIndex { $0.id == lastFocus(on: displayed) } ?? 0
         flip.holdOut(row: row, index: index, forward: true, size: size,
-                     bottomInset: Self.barHeight + Self.barInset, scale: displayScale,
+                     bottomInset: bottomInset, scale: displayScale,
                      floor: CoverFlowReflection.floor(colorScheme))
         var still = Transaction()
         still.disablesAnimations = true
@@ -612,7 +699,7 @@ struct PhoneCoverFlow: View {
     private func items(of page: Page) -> [CoverFlowItem] {
         switch page {
         case .playlists: return playlists.map { entry in
-            CoverFlowItem(id: "\(entry.provider.rawValue):\(entry.playlist.id)", cover: entry.playlist.coverURL,
+            CoverFlowItem(id: entry.id, cover: entry.playlist.coverURL,
                           playlistID: entry.playlist.id, title: entry.playlist.name,
                           subtitle: "\(entry.provider.name) · \(String(localized: "\(entry.playlist.trackCount) 首歌"))",
                           providers: [entry.provider],
@@ -623,15 +710,21 @@ struct PhoneCoverFlow: View {
         }
     }
 
-    /// The lists of 我的, in its order: every platform's 「我喜欢」, the user's own, then saved ones.
-    private var playlists: [(playlist: PlaylistSummary, provider: MusicProvider)] {
-        let all = mode.providers.flatMap { provider in mode.playlists(of: provider).map { (playlist: $0, provider: provider) } }
-        func rank(_ entry: (playlist: PlaylistSummary, provider: MusicProvider)) -> Int {
-            if entry.playlist.isLikedSongsList || entry.playlist.id == account.likedSongsPlaylist?.id { return 0 }
+    /// The lists of 音乐库, matching `AggregateLibrarySections` and the user's custom order.
+    private var playlists: [LibraryPlaylistEntry] {
+        let all = mode.providers.flatMap { provider in
+            let likedID = provider == account.provider ? account.likedSongsPlaylist?.id : nil
+            return mode.orderedPlaylists(of: provider, likedID: likedID)
+                .map { LibraryPlaylistEntry(playlist: $0, provider: provider) }
+        }
+        func rank(_ entry: LibraryPlaylistEntry) -> Int {
+            let likedID = entry.provider == account.provider ? account.likedSongsPlaylist?.id : nil
+            if entry.playlist.isLikedSongsList || entry.playlist.id == likedID { return 0 }
             return mode.isCreated(entry.playlist, on: entry.provider) ? 1 : 2
         }
         let ranked = all.map { (entry: $0, rank: rank($0)) }
-        return (0...2).flatMap { value in ranked.filter { $0.rank == value }.map(\.entry) }
+        let ordered = (0...2).flatMap { value in ranked.filter { $0.rank == value }.map(\.entry) }
+        return LibraryPlaylistOrder.apply(LibraryPlaylistOrder.decode(storedPlaylistOrder), to: ordered)
     }
 
     private func initial(of page: Page) -> String? {
@@ -677,6 +770,25 @@ struct PhoneCoverFlow: View {
     }
 }
 
+private struct CoverFlowSystemOverlayModifier: ViewModifier {
+    let hides: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        if hides {
+            content
+                .statusBarHidden()
+                .persistentSystemOverlays(.hidden)
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
+    }
+}
+
 private extension CoverFlowItem {
     static func songs(_ songs: PhoneFlowSongs) -> [CoverFlowItem] {
         var seen: [Int: Int] = [:]
@@ -689,4 +801,3 @@ private extension CoverFlowItem {
         }
     }
 }
-#endif

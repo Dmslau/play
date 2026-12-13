@@ -8,10 +8,14 @@ struct ExploreShelves: View {
     @ObservedObject private var catalog = ExploreCatalog.shared
 
     var body: some View {
-        LazyVStack(alignment: .leading, spacing: HomeLayout.sectionSpacing) {
-            if aggregate.browsingProviders.contains(where: { $0.supports(.toplists) }) { ExploreToplists(providers: aggregate.browsingProviders) }
+        PageSectionStack(spacing: HomeLayout.sectionSpacing) {
+            if aggregate.browsingProviders.contains(where: { $0.supports(.toplists) }) {
+                ExploreToplists(providers: aggregate.browsingProviders)
+                    .pageSection(kind: "explore-toplists", estimatedHeight: 620)
+            }
             ForEach(catalog.categories) { category in
                 ExploreCategoryShelf(category: category)
+                    .pageSection(kind: "explore-category", estimatedHeight: 480)
             }
         }
         .task(id: ExploreCatalog.providers) { await catalog.load() }
@@ -160,10 +164,10 @@ private enum ExplorePlayback {
     @MainActor
     static func play(_ playlist: PlaylistSummary) async {
         do {
-            let detail = try await NeteaseAPI.playlistDetail(id: playlist.id)
+            let detail = try await MusicLibrary.playlistDetail(id: playlist.id)
             var tracks = detail.playlist.tracks
             if tracks.isEmpty {
-                tracks = try await NeteaseAPI.songDetails(ids: Array(detail.playlist.trackIds.prefix(500).map(\.id))).songs
+                tracks = try await MusicLibrary.songDetails(ids: Array(detail.playlist.trackIds.prefix(500).map(\.id))).songs
             }
             guard !Task.isCancelled else { return }
             PlayerService.shared.play(tracks: tracks, source: .playlist(playlist.id),

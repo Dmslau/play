@@ -4,58 +4,110 @@ import SwiftUI
 extension Notification.Name {
     static let showDownloadedMusic = Notification.Name("Coda.showDownloadedMusic")
     static let showSettings = Notification.Name("Coda.showSettings")
+    static let toggleCoverFlow = Notification.Name("Coda.toggleCoverFlow")
 }
 
 private struct OpenLoginKey: EnvironmentKey {
-    static let defaultValue: () -> Void = {}
+    static let defaultValue = EnvironmentAction(router: ActionRouter())
 }
 
 private struct PopDestinationKey: EnvironmentKey {
-    static let defaultValue: (() -> Void)? = nil
+    static let defaultValue: EnvironmentAction? = nil
+}
+
+/// Keeps an environment action equal across body passes; see `DestinationRouter`.
+/// A bare closure would be a new environment value on every window update, and
+/// SwiftUI then re-checks every node of all three tabs that reads the environment
+/// (about 60 ms per update on a Mac).
+final class ActionRouter {
+    fileprivate var handler: () -> Void = {}
+
+    func action(_ handler: @escaping () -> Void) -> EnvironmentAction {
+        self.handler = handler
+        return EnvironmentAction(router: self)
+    }
+}
+
+struct EnvironmentAction: Equatable {
+    fileprivate let router: ActionRouter
+
+    func callAsFunction() { router.handler() }
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.router === rhs.router }
 }
 
 private struct OpenDestinationKey: EnvironmentKey {
-    static let defaultValue: (Destination) -> Void = { _ in }
+    static let defaultValue = OpenDestinationAction(router: DestinationRouter())
+}
+
+/// Forwards to the injecting view's latest navigation handler. The window
+/// rebuilds that handler on every body pass; injected as a bare closure, each
+/// new one counted as a changed environment value and re-evaluated every row
+/// and card reading it (over a thousand track-row bodies on cold launch).
+final class DestinationRouter {
+    fileprivate var handler: (Destination) -> Void = { _ in }
+
+    /// Points this router at `handler` and returns its action, which stays
+    /// equal across body passes.
+    func action(_ handler: @escaping (Destination) -> Void) -> OpenDestinationAction {
+        self.handler = handler
+        return OpenDestinationAction(router: self)
+    }
+}
+
+struct OpenDestinationAction: Equatable {
+    fileprivate let router: DestinationRouter
+
+    func callAsFunction(_ destination: Destination) { router.handler(destination) }
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.router === rhs.router }
 }
 
 extension EnvironmentValues {
-    var popDestination: (() -> Void)? {
+    var popDestination: EnvironmentAction? {
         get { self[PopDestinationKey.self] }
         set { self[PopDestinationKey.self] = newValue }
     }
 
-    var openLogin: () -> Void {
+    var openLogin: EnvironmentAction {
         get { self[OpenLoginKey.self] }
         set { self[OpenLoginKey.self] = newValue }
     }
 
-    var openDestination: (Destination) -> Void {
+    var openDestination: OpenDestinationAction {
         get { self[OpenDestinationKey.self] }
         set { self[OpenDestinationKey.self] = newValue }
     }
 }
 
+@MainActor
+private final class PlayerPanelState: ObservableObject {
+    static let shared = PlayerPanelState()
+    @Published private(set) var activePanel: RightPanel?
+
+    private init() {
+        let player = PlayerService.shared
+        activePanel = player.activePanel
+        player.$activePanel.removeDuplicates().assign(to: &$activePanel)
+    }
+}
+
 struct PlayerChromeModifier: ViewModifier {
     @Environment(\.compactWindowLayout) private var compactWindowLayout
-    @EnvironmentObject private var player: PlayerService
+    @ObservedObject private var panelState = PlayerPanelState.shared
     let geometry: MainColumnGeometry
 
     func body(content: Content) -> some View {
         content
-            #if os(macOS)
-            .overlay(alignment: .bottomTrailing) {
-                if !compactWindowLayout { MainColumnPlayerBar(geometry: geometry) }
-            }
-            #endif
             .overlay(alignment: .trailing) {
                 rightPanel
             }
-            .animation(AppAnimation.standard, value: player.activePanel)
+            .animation(AppAnimation.standard, value: panelState.activePanel)
     }
 
     @ViewBuilder
     private var rightPanel: some View {
-        if let panel = player.activePanel {
+        if let panel = panelState.activePanel {
             Group {
                 switch panel {
                 case .lyrics:
@@ -64,25 +116,18 @@ struct PlayerChromeModifier: ViewModifier {
                     QueuePanel()
                 }
             }
-            .padding(.top, 12)
-            .padding(.bottom, Theme.Layout.playerChromeClearance + 10)
+            .padding(.top, DesktopChromeLayout.topInset + 6)
+            .padding(.bottom, LandscapeChromeBar.clearance + 10)
             .padding(.trailing, 16)
             .transition(.move(edge: .trailing).combined(with: .opacity))
         }
     }
 }
 
-#if os(macOS)
-private struct MainColumnPlayerBar: View {
-    @ObservedObject var geometry: MainColumnGeometry
-
-    var body: some View {
-        if geometry.layout.width > 0 {
-            PlayerBar().frame(width: geometry.layout.width)
-        }
-    }
+#if !os(macOS)
+private enum DesktopChromeLayout {
+    static let topInset: CGFloat = 6
 }
-
 #endif
 
 enum SidebarItem: Hashable {
@@ -103,10 +148,7 @@ enum SidebarItem: Hashable {
 enum Destination: Hashable {
     case sidebar(SidebarItem)
     case downloaded, downloadTasks
-    case openSourceLicenses
-    #if os(macOS)
-    case shortcuts
-    #endif
+    case settings(SettingsPage)
     case playlist(Int)
     case radarPlaylist(Int)
     case album(Int)
@@ -119,6 +161,7 @@ enum Destination: Hashable {
     case recommendedArtists
     case recents
     case playRanking
+    case listeningReport
     case collections
     case librarySection(LibrarySection)
     case cloud
@@ -181,26 +224,24 @@ struct DestinationsModifier: ViewModifier {
         #if os(iOS)
         if let mainColumnGeometry, iPadChrome == .legacy {
             destinationView(for: destination)
-                .iPadDestinationBackButton()
+                .navigationBarBackButtonHidden(true)
+                .background(EdgeSwipePopEnabler())
                 .legacyIPadContentClearance(geometry: mainColumnGeometry)
         } else if let mainColumnGeometry {
             // Pushed pages need their own subscription: NavigationStack can
             // retain the environment captured when the destination was pushed.
             IPadDetailColumnContent(geometry: mainColumnGeometry) {
                 destinationView(for: destination)
-                    .iPadDestinationBackButton()
+                    .navigationBarBackButtonHidden(true)
+                    .background(EdgeSwipePopEnabler())
+                    .nativeIPadWideTopClearance()
             }
         } else {
             destinationView(for: destination)
-                .iPadDestinationBackButton()
         }
         #else
         destinationView(for: destination)
             .navigationBarBackButtonHidden(true)
-            .safeAreaInset(edge: .top, alignment: .leading, spacing: 12) {
-                DesktopDestinationBackButton()
-                    .padding(.leading, 20)
-            }
             .desktopContentClearance()
         #endif
         }
@@ -215,12 +256,8 @@ struct DestinationsModifier: ViewModifier {
             DownloadedMusicView()
         case .downloadTasks:
             DownloadTasksView()
-        case .openSourceLicenses:
-            OpenSourceLicensesView()
-        #if os(macOS)
-        case .shortcuts:
-            ShortcutSettingsView()
-        #endif
+        case .settings(let page):
+            SettingsPageView(page: page)
         case .playlist(let id):
             PlaylistDetailView(playlistID: id, isLikedList: id == account.likedSongsPlaylist?.id)
         case .radarPlaylist(let id):
@@ -245,6 +282,8 @@ struct DestinationsModifier: ViewModifier {
             RecentsView()
         case .playRanking:
             AccountDetailsView(rankingOnly: true)
+        case .listeningReport:
+            ListeningReportView()
         case .collections:
             CollectionsView()
         case .librarySection(let section):
@@ -289,6 +328,16 @@ extension View {
     func legacyIPadContentClearance(geometry: MainColumnGeometry) -> some View {
         #if os(iOS)
         modifier(LegacyIPadContentClearance(geometry: geometry))
+        #else
+        self
+        #endif
+    }
+
+    /// Reserves room below the floating top chrome on iPadOS 26+ wide windows
+    /// while letting scrolling content pass smoothly behind the glass buttons.
+    func nativeIPadWideTopClearance() -> some View {
+        #if os(iOS)
+        modifier(NativeIPadWideTopClearance())
         #else
         self
         #endif
@@ -352,18 +401,33 @@ private struct PageHeaderTopPadding: ViewModifier {
 
 private struct IPadPlayerContentInset: ViewModifier {
     @Environment(\.compactWindowLayout) private var compactWindowLayout
-    @Environment(\.iPadChrome) private var chrome
 
     @ViewBuilder
     func body(content: Content) -> some View {
         if compactWindowLayout {
             content
-        } else if chrome == .legacy {
-            content.padding(.bottom, Theme.Layout.iPadPlayerChromeClearance)
         } else {
             content.safeAreaInset(edge: .bottom, spacing: 0) {
-                Color.clear.frame(height: Theme.Layout.iPadPlayerChromeClearance)
+                Color.clear.frame(height: LandscapeChromeBar.clearance)
             }
+        }
+    }
+}
+
+/// Top clearance for iPadOS 26+ wide windows so scrolled content starts below
+/// the floating top glass controls and passes smoothly behind them while scrolling.
+private struct NativeIPadWideTopClearance: ViewModifier {
+    @Environment(\.compactWindowLayout) private var compactWindowLayout
+    @Environment(\.iPadChrome) private var chrome
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if UIDevice.current.userInterfaceIdiom == .pad, chrome == .native, !compactWindowLayout {
+            content.safeAreaInset(edge: .top, spacing: 0) {
+                Color.clear.frame(height: 56)
+            }
+        } else {
+            content
         }
     }
 }
@@ -382,11 +446,17 @@ private struct LegacyIPadContentClearance: ViewModifier {
         if UIDevice.current.userInterfaceIdiom == .pad, chrome == .legacy, !compactWindowLayout {
             content
                 .environment(\.musicLibraryContentWidth, geometry.layout.width)
-                // Explicit proposals avoid iPadOS 16 centering the search
-                // header above the window when nested safe-area insets shrink.
-                .padding(.top, systemInsets.top + SidebarLayout.outerInset)
-                .padding(.bottom, systemInsets.bottom + keyboardOverlap)
-                .padding(.leading, geometry.layout.leadingInset)
+                // Safe-area insets, not padding: padding ends the scroll
+                // viewport at the bars, so rows are cut off in a straight line
+                // there instead of passing behind the floating glass.
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    Color.clear.frame(height: systemInsets.top + 56)
+                        .allowsHitTesting(false)
+                }
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    Color.clear.frame(height: systemInsets.bottom + keyboardOverlap)
+                        .allowsHitTesting(false)
+                }
                 .background(LegacyIPadHostingSafeAreaProbe())
         } else {
             content
@@ -417,6 +487,156 @@ private struct IPadDestinationBackButton: View {
     }
 }
 
+/// `navigationBarBackButtonHidden(true)` also stops UIKit's edge-swipe pop:
+/// the navigation controller's own gesture delegate refuses to begin while
+/// the back button is hidden. Wide iPad pages hide it for the floating back
+/// button, so this probe hands the gesture a delegate that only asks whether
+/// there is a page to go back to.
+private struct EdgeSwipePopEnabler: UIViewRepresentable {
+    func makeUIView(context: Context) -> Probe { Probe() }
+    func updateUIView(_ view: Probe, context: Context) { view.install() }
+
+    final class Probe: UIView {
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            isUserInteractionEnabled = false
+            accessibilityElementsHidden = true
+        }
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            install()
+        }
+
+        func install() {
+            guard window != nil else { return }
+            // The pushed page's hosting controller is attached once it is on screen.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.window != nil,
+                      let navigation = self.enclosing(UINavigationController.self),
+                      let gesture = navigation.interactivePopGestureRecognizer else { return }
+                gesture.isEnabled = true
+                if gesture.delegate !== EdgeSwipePopDelegate.shared {
+                    gesture.delegate = EdgeSwipePopDelegate.shared
+                }
+            }
+        }
+    }
+}
+
+@MainActor
+private final class EdgeSwipePopDelegate: NSObject, UIGestureRecognizerDelegate {
+    static let shared = EdgeSwipePopDelegate()
+
+    func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
+        guard let navigation = gesture.view?.enclosing(UINavigationController.self) else { return false }
+        // Starting a pop during a push or pop leaves the stack stuck mid-transition.
+        return navigation.viewControllers.count > 1 && navigation.transitionCoordinator == nil
+    }
+
+    /// Shelves and pages scrolling under the left edge wait for the edge swipe
+    /// to fail, as they do under UIKit's own delegate.
+    func gestureRecognizer(_ gesture: UIGestureRecognizer,
+                           shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+        other.view is UIScrollView
+    }
+}
+
+/// Wide iPad Cover Flow draws over the page and hides the navigation stack
+/// beneath it, so that stack's own edge swipe never sees the touch. While
+/// `isEnabled`, a swipe in from the left edge of the canvas performs `action`.
+struct CoverFlowEdgeSwipeBack: UIViewRepresentable {
+    let isEnabled: Bool
+    let action: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> Probe {
+        let probe = Probe()
+        probe.coordinator = context.coordinator
+        return probe
+    }
+
+    func updateUIView(_ probe: Probe, context: Context) {
+        context.coordinator.action = action
+        context.coordinator.recognizer.isEnabled = isEnabled
+    }
+
+    static func dismantleUIView(_ probe: Probe, coordinator: Coordinator) {
+        coordinator.detach()
+    }
+
+    final class Probe: UIView {
+        weak var coordinator: Coordinator?
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            isUserInteractionEnabled = false
+            accessibilityElementsHidden = true
+        }
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard let coordinator else { return }
+            // Cover Flow's touches land on the hosting view that draws it, not on
+            // this probe, so the recognizer goes on that view's controller.
+            if window != nil, let host = enclosing(UIViewController.self)?.view {
+                coordinator.attach(to: host)
+            } else {
+                coordinator.detach()
+            }
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var action: () -> Void = {}
+        let recognizer = UIScreenEdgePanGestureRecognizer()
+
+        override init() {
+            super.init()
+            recognizer.edges = .left
+            recognizer.delegate = self
+            recognizer.addTarget(self, action: #selector(handle(_:)))
+        }
+
+        func attach(to view: UIView) {
+            guard recognizer.view !== view else { return }
+            recognizer.view?.removeGestureRecognizer(recognizer)
+            view.addGestureRecognizer(recognizer)
+        }
+
+        func detach() {
+            recognizer.view?.removeGestureRecognizer(recognizer)
+        }
+
+        @objc private func handle(_ pan: UIScreenEdgePanGestureRecognizer) {
+            guard pan.state == .ended, let view = pan.view else { return }
+            if pan.translation(in: view).x > 60 || pan.velocity(in: view).x > 400 { action() }
+        }
+
+        /// Cover Flow's own drag and taps wait for the edge swipe to fail,
+        /// which happens at once for touches that start away from the edge.
+        func gestureRecognizer(_ gesture: UIGestureRecognizer,
+                               shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+            true
+        }
+    }
+}
+
+private extension UIResponder {
+    func enclosing<T: UIResponder>(_ type: T.Type) -> T? {
+        var responder: UIResponder? = self
+        while let current = responder {
+            if let match = current as? T { return match }
+            responder = current.next
+        }
+        return nil
+    }
+}
+
 #endif
 
 /// The two playback facts page chrome depends on. Observing PlayerService
@@ -425,7 +645,20 @@ private struct IPadDestinationBackButton: View {
 final class PlayerChromeState: ObservableObject {
     static let shared = PlayerChromeState()
     @Published private(set) var hasCurrentTrack: Bool
-    @Published private(set) var showNowPlaying: Bool
+    /// Settable so presentations bind to `$playerChrome.showNowPlaying`: a real
+    /// `ObservedObject` projection keeps the transaction of a system dismissal
+    /// (zoom swipe, cover close), which a hand-written `Binding(get:set:)` drops,
+    /// and the zoom then loses its mini-player source. Writes go on to the player.
+    @Published var showNowPlaying: Bool {
+        didSet {
+            guard !isMirroring, showNowPlaying != oldValue,
+                  PlayerService.shared.showNowPlaying != showNowPlaying else { return }
+            PlayerService.shared.showNowPlaying = showNowPlaying
+        }
+    }
+    /// Set while the player's own value is copied in, so it isn't written back.
+    private var isMirroring = false
+    private var cancellables = Set<AnyCancellable>()
 
     private init() {
         let player = PlayerService.shared
@@ -434,7 +667,13 @@ final class PlayerChromeState: ObservableObject {
         player.$currentTrack.map { $0 != nil }.removeDuplicates()
             .assign(to: &$hasCurrentTrack)
         player.$showNowPlaying.removeDuplicates()
-            .assign(to: &$showNowPlaying)
+            .sink { [weak self] value in
+                guard let self, self.showNowPlaying != value else { return }
+                self.isMirroring = true
+                self.showNowPlaying = value
+                self.isMirroring = false
+            }
+            .store(in: &cancellables)
     }
 }
 
@@ -466,7 +705,7 @@ struct PlayerClearanceSpacer: View {
         }
         #else
         Color.clear.frame(
-            height: Theme.Layout.playerChromeClearance + Theme.Layout.scrollBreathingMargin
+            height: LandscapeChromeBar.clearance + Theme.Layout.scrollBreathingMargin
         )
         #endif
         }
@@ -475,10 +714,9 @@ struct PlayerClearanceSpacer: View {
 
 #if os(macOS)
 enum DesktopChromeLayout {
-    // Wide content extends under the transparent titlebar. Reserve its native
-    // window-button row plus the floating surfaces' usual outer margin so the
-    // sidebar and page begin together below the traffic lights.
-    static let topInset: CGFloat = 30 + SidebarLayout.outerInset
+    // Wide content extends under the transparent titlebar. Reserve room for
+    // the traffic-light band and the floating glass top buttons (6 + 36 + 6).
+    static let topInset: CGFloat = 48
 }
 
 private struct DesktopContentClearance: ViewModifier {
@@ -504,8 +742,9 @@ private struct DesktopColumnContent<Content: View>: View {
         content()
             .environment(\.musicLibraryContentWidth, geometry.layout.width)
             .contentMargins(.top, 0, for: .scrollContent)
-            .padding(.leading, geometry.layout.leadingInset)
-            .padding(.top, DesktopChromeLayout.topInset)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                Color.clear.frame(height: DesktopChromeLayout.topInset)
+            }
     }
 }
 

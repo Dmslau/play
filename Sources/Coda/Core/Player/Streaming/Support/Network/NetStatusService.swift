@@ -1,4 +1,3 @@
-#if os(iOS) || CODA_STREAMING_TESTS
 //
 //  Created by Dimitrios Chatzieleftheriou on 18/09/2020.
 //  Copyright © 2020 decimal. All rights reserved.
@@ -97,4 +96,3 @@ extension NWPath {
         return .undetermined
     }
 }
-#endif

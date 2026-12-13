@@ -8,25 +8,12 @@ import Testing
     }
 
     private let category = ExploreCategory(title: "测试", sources: [
-        .init(provider: .netease, feed: .netease("华语")),
-        .init(provider: .qq, feed: .qq(1)),
-        .init(provider: .kugou, feed: .kugou(.newest)),
+        .init(provider: .netease, feed: .category("华语")),
+        .init(provider: .qq, feed: .category(1)),
+        .init(provider: .kugou, feed: .category(7)),
     ])
 
-    @Test func platformsShareOneShelfPerKind() throws {
-        let all = ExploreCategory.all(of: MusicProvider.allCases, qqCategories: [
-            .init(id: 1, name: "国语"), .init(id: 3317, name: "官方歌单"), .init(id: 64, name: "KTV热歌"),
-        ])
-        func providers(_ title: String) -> [MusicProvider]? { all.first { $0.title == title }?.sources.map(\.provider) }
-        #expect(Set(all.map(\.title)).count == all.count)
-        #expect(all.first?.title == "推荐歌单")
-        #expect(providers("推荐歌单") == MusicProvider.allCases)
-        #expect(providers("热门歌单") == [.netease, .kugou])
-        #expect(providers("华语") == [.netease, .qq])
-        #expect(providers("官方") == [.netease, .qq])
-        #expect(providers("说唱") == [.netease, .bodian])
-        #expect(providers("KTV热歌") == [.qq])
-        #expect(providers("国语") == nil)
+    @Test func emptyProvidersHaveNoExploreCategories() {
         #expect(ExploreCategory.all(of: []).isEmpty)
     }
 

@@ -64,13 +64,14 @@ struct PlaylistCoverCard: View {
     var size: CGFloat = Theme.Layout.cardSize
     var cornerRadius: CGFloat = Theme.Radius.cover
     var badge: MusicProvider?
+    var badgeLabel: String?
     var onPlay: (() -> Void)?
 
     var body: some View {
         CoverCardBody(coverURL: playlist.coverURL?.resizedImageURL(384),
                       playlistID: playlist.id, title: playlist.name, subtitle: subtitle,
                       playCount: playlist.playCount, size: size, cornerRadius: cornerRadius,
-                      reservesTitleSpace: true, badge: badge, onPlay: onPlay)
+                      reservesTitleSpace: true, badge: badge, badgeLabel: badgeLabel, onPlay: onPlay)
     }
 }
 
@@ -88,7 +89,7 @@ struct Shelf<Content: View>: View {
     var itemCount: Int
     var resetKey: AnyHashable = 0
     var loading = HorizontalPageLoading()
-    var circularCover = false
+    var cornerRadius: CGFloat = Theme.Radius.cover
     var cardWidth: CGFloat = Theme.Layout.cardSize
     @ViewBuilder var content: (Int) -> Content
     @ScaledMetric(relativeTo: .body) private var textScale: CGFloat = 1
@@ -101,7 +102,7 @@ struct Shelf<Content: View>: View {
                                        spacing: spacing, loading: loading) { visibleCount in
                 cards(visibleCount)
             } placeholder: {
-                HorizontalCardLoadingColumn(width: cardWidth, circular: circularCover)
+                HorizontalCardLoadingColumn(width: cardWidth, cornerRadius: cornerRadius)
             }
             .compatScrollClipDisabled()
         }

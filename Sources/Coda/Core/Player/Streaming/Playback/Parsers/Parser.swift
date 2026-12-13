@@ -1,4 +1,3 @@
-#if os(iOS) || CODA_STREAMING_TESTS
 //
 //  Created by Dimitrios Chatzieleftheriou on 01/06/2020.
 //  Copyright © 2020 Decimal. All rights reserved.
@@ -30,4 +29,3 @@ struct AnyParser<Input, Output>: Parser {
         _parse(input)
     }
 }
-#endif

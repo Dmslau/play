@@ -49,9 +49,27 @@ struct ImageThumbnailTests {
                 "https://p1.music.126.net/cover.jpg?\(pipeline)&param=96y96")
     }
 
-    @Test func qqCoverResizingFetchesOriginalResource() throws {
-        let url = try #require("https://y.gtimg.cn/music/photo_new/T002R300x300M000fixture.jpg".resizedImageURL(1536))
-        #expect(url.path == "/music/photo_new/T002M000fixture.jpg")
+    @Test(arguments: [(96, 120), (128, 150), (384, 500), (640, 800), (1024, 1200), (1536, 1500), (3000, 1500)])
+    func qqCoverResizingPicksSmallestServedTier(size: Int, tier: Int) throws {
+        for cover in ["https://y.gtimg.cn/music/photo_new/T002R300x300M000fixture.jpg",
+                      "http://y.gtimg.cn/music/photo_new/T002M000fixture.jpg"] {
+            let url = try #require(cover.resizedImageURL(size))
+            #expect(url.absoluteString == "https://y.gtimg.cn/music/photo_new/T002R\(tier)x\(tier)M000fixture.jpg")
+        }
+        let singer = try #require("https://y.gtimg.cn/music/photo_new/T001R300x300M000singer.jpg".resizedImageURL(size))
+        #expect(singer.path == "/music/photo_new/T001R\(tier)x\(tier)M000singer.jpg")
+    }
+
+    @Test func qqCoverTiersShareOneCacheEntryPerTier() throws {
+        let cover = "https://y.gtimg.cn/music/photo_new/T002R300x300M000fixture.jpg"
+        #expect(cover.resizedImageURL(96)?.query == nil)
+        #expect(cover.resizedImageURL(100) == cover.resizedImageURL(120))
+        #expect(cover.resizedImageURL(100)?.imageSourceURL == cover.resizedImageURL(100))
+    }
+
+    @Test func nonPhotoQQImagesKeepTheDecodeBound() throws {
+        let url = try #require("https://y.gtimg.cn/mediastyle/global/img/cover_like.png".resizedImageURL(96))
+        #expect(url.query == "param=96y96")
     }
 
     #if os(macOS)

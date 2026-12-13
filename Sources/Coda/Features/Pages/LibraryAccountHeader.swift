@@ -22,35 +22,43 @@ extension LibraryAccountEntry {
     }
 }
 
-/// The signed-in platforms and accounts at the top of the library: the avatars on
-/// the left, the shown platform's mark and user name on the right, then four
-/// round shortcuts.
-struct LibraryAccountHeader<More: View>: View {
+/// A shortcut beyond cloud, recents and downloads: a labeled capsule where the
+/// header has room, else an item of its "more" menu.
+struct LibraryShortcut: Identifiable {
+    let title: String
+    let icon: String
+    let action: () -> Void
+    var id: String { icon }
+}
+
+/// Every signed-in platform at the top of the library at once: the avatars on
+/// the left, the platforms' marks and the first account's name on the right,
+/// then the shortcuts. The accounts are shown, not tapped.
+struct LibraryAccountHeader: View {
     typealias Entry = LibraryAccountEntry
 
     let entries: [Entry]
-    /// The platform offered for sign-in when no account is in use.
-    let loginProvider: MusicProvider
     let hasCloud: Bool
     let onLogin: () -> Void
     let onCloud: () -> Void
     let onRecents: () -> Void
     let onDownloads: () -> Void
-    @ViewBuilder var more: () -> More
+    /// Shortcuts that sit behind "more" where the row is narrow.
+    let extras: [LibraryShortcut]
 
-    @State private var selection: MusicProvider?
+    @State private var width: CGFloat = 0
 
     /// The avatar's side, which is also the right column's height: the platform
     /// line sits on the avatar's top edge and the shortcuts on its bottom edge.
     static var height: CGFloat { 100 }
+    /// From this width on, every account's avatar is laid out side by side.
+    private static let wideWidth: CGFloat = 600
 
-    private var current: Entry? {
-        entries.first { $0.provider == selection } ?? entries.first
-    }
+    private var isWide: Bool { width >= Self.wideWidth }
 
     var body: some View {
         HStack(alignment: .center, spacing: Theme.Spacing.component) {
-            LibraryAvatarFlow(entries: entries, current: current?.provider, side: Self.height) { selection = $0 }
+            LibraryAvatarStack(entries: entries, side: Self.height, fansOut: isWide)
             VStack(alignment: .leading, spacing: 0) {
                 platformLine
                 Spacer(minLength: 2)
@@ -61,35 +69,53 @@ struct LibraryAccountHeader<More: View>: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         }
         .frame(height: Self.height)
-        .animation(.spring(response: 0.38, dampingFraction: 0.82), value: current?.provider)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
     }
 
+    @ViewBuilder
     private var platformLine: some View {
-        let provider = current?.provider ?? loginProvider
-        return HStack(spacing: 6) {
-            PlatformMark(provider: provider, size: 16)
-            Text(provider.name)
-                .font(.system(size: 13, weight: .medium))
-                .lineLimit(1)
+        Group {
+            if entries.count > 1 {
+                HStack(spacing: 6) {
+                    ForEach(entries) { PlatformMark(provider: $0.provider, size: 16) }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(entries.map(\.provider.name).joined(separator: "、"))
+            } else if let provider = entries.first?.provider {
+                HStack(spacing: 6) {
+                    PlatformMark(provider: provider, size: 16)
+                    Text(provider.name)
+                        .font(.system(size: 13, weight: .medium))
+                        .lineLimit(1)
+                }
+                .accessibilityElement(children: .combine)
+            } else {
+                HStack(spacing: 6) {
+                    AppIconImage(cornerRadius: 4)
+                        .frame(width: 16, height: 16)
+                        .accessibilityHidden(true)
+                    Text(verbatim: "Coda")
+                        .font(.system(size: 13, weight: .medium))
+                        .lineLimit(1)
+                }
+                .accessibilityElement(children: .combine)
+            }
         }
         .frame(height: 16)
         .foregroundStyle(.secondary)
-        .accessibilityElement(children: .combine)
     }
 
     @ViewBuilder
     private var nameLine: some View {
-        if let current {
-            Text(current.nickname)
+        if let first = entries.first {
+            Text(first.nickname)
                 .font(.system(size: 22, weight: .bold))
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
                 .truncationMode(.tail)
-                .id(current.provider)
-                .transition(.opacity)
         } else {
             Button(action: onLogin) {
-                Text("登录\(loginProvider.name)")
+                Text("登录 Coda")
                     .font(.system(size: 20, weight: .bold))
                     .foregroundStyle(Theme.accent)
                     .lineLimit(1)
@@ -99,17 +125,43 @@ struct LibraryAccountHeader<More: View>: View {
         }
     }
 
+    /// The widest row that fits: every shortcut labeled, then the three main ones
+    /// labeled with the rest behind "more", then four equally spaced circles.
     private var shortcuts: some View {
+        ViewThatFits(in: .horizontal) {
+            labeledRow(includingExtras: true)
+            labeledRow(includingExtras: false)
+            circleRow
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.primary)
+    }
+
+    // These push a page: static glass with a press scale, since interactive glass
+    // keeps animating its touch response under the push on iOS 26.
+    private func labeledRow(includingExtras: Bool) -> some View {
+        HStack(spacing: 8) {
+            cloudButton { LibraryShortcutCapsule(title: String(localized: "云盘"), icon: "icloud") }
+            Button(action: onRecents) { LibraryShortcutCapsule(title: String(localized: "最近"), icon: "clock") }
+                .buttonStyle(.pressable)
+            Button(action: onDownloads) { LibraryShortcutCapsule(title: String(localized: "下载"), icon: "arrow.down") }
+                .buttonStyle(.pressable)
+            if includingExtras {
+                ForEach(extras) { extra in
+                    Button(action: extra.action) { LibraryShortcutCapsule(title: extra.title, icon: extra.icon) }
+                        .buttonStyle(.pressable)
+                }
+            } else if !extras.isEmpty {
+                moreMenu(side: LibraryShortcutCapsule.height)
+            }
+        }
+        .fixedSize()
+    }
+
+    private var circleRow: some View {
         // Equal gaps between the circles, so the row fills the column's width.
         HStack(spacing: 0) {
-            // These push a page: static glass with a press scale, since interactive
-            // glass keeps animating its touch response under the push on iOS 26.
-            Button(action: onCloud) { LibraryShortcutCircle(icon: "icloud") }
-                .buttonStyle(.pressable)
-                .disabled(!hasCloud)
-                .opacity(hasCloud ? 1 : 0.4)
-                .accessibilityLabel("云盘")
-                .accessibilityIdentifier("profileCloud")
+            cloudButton { LibraryShortcutCircle(icon: "icloud") }
             Spacer(minLength: 8)
             Button(action: onRecents) { LibraryShortcutCircle(icon: "clock") }
                 .buttonStyle(.pressable)
@@ -118,17 +170,36 @@ struct LibraryAccountHeader<More: View>: View {
             Button(action: onDownloads) { LibraryShortcutCircle(icon: "arrow.down") }
                 .buttonStyle(.pressable)
                 .accessibilityLabel("下载")
-            Spacer(minLength: 8)
-            Menu { more() } label: { LibraryShortcutCircle(icon: "ellipsis", interactive: true) }
-                #if os(macOS)
-                .menuStyle(.button)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                #endif
-                .accessibilityLabel("更多操作")
+            if !extras.isEmpty {
+                Spacer(minLength: 8)
+                moreMenu(side: 48)
+            }
         }
-        .buttonStyle(.plain)
-        .foregroundStyle(.primary)
+    }
+
+    private func cloudButton(@ViewBuilder label: () -> some View) -> some View {
+        Button(action: onCloud, label: label)
+            .buttonStyle(.pressable)
+            .disabled(!hasCloud)
+            .opacity(hasCloud ? 1 : 0.4)
+            .accessibilityLabel("云盘")
+            .accessibilityIdentifier("profileCloud")
+    }
+
+    private func moreMenu(side: CGFloat) -> some View {
+        Menu {
+            ForEach(extras) { extra in
+                Button(action: extra.action) { Label(extra.title, systemImage: extra.icon) }
+            }
+        } label: {
+            LibraryShortcutCircle(icon: "ellipsis", interactive: true, side: side)
+        }
+        #if os(macOS)
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        #endif
+        .accessibilityLabel("更多操作")
     }
 }
 
@@ -137,84 +208,86 @@ private struct LibraryShortcutCircle: View {
     let icon: String
     /// Only the menu keeps the glass's own touch response; it opens in place.
     var interactive = false
-    private let side: CGFloat = 48
+    var side: CGFloat = 48
 
     var body: some View {
         Image(systemName: icon)
-            .font(.system(size: 20, weight: .semibold))
+            .font(.system(size: side * 20 / 48, weight: .semibold))
             .frame(width: side, height: side)
-            #if os(macOS)
-            .compatGlass(in: Circle())
-            .contentShape(Rectangle())
-            #else
-            .compatGlass(interactive: interactive, in: Circle())
-            .contentShape(Circle())
-            #endif
+            .libraryGlass(in: Circle(), interactive: interactive)
     }
 }
 
-/// The signed-in accounts' avatars as an overlapping stack. The shown account sits in
-/// front; a tap or a horizontal swipe brings the next one forward.
-private struct LibraryAvatarFlow: View {
+/// One shortcut as an icon and its name in a capsule, for wide headers.
+private struct LibraryShortcutCapsule: View {
+    static let height: CGFloat = 44
+    let title: String
+    let icon: String
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: icon)
+                .font(.system(size: 16, weight: .semibold))
+            Text(title)
+                .font(.system(size: 14, weight: .semibold))
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 16)
+        .frame(height: Self.height)
+        .libraryGlass(in: Capsule())
+    }
+}
+
+extension View {
+    /// The one surface every button of the library page sits on. On iOS before 26
+    /// the glass does not take taps, so the shape does (see AGENTS.md).
+    func libraryGlass(in shape: some Shape, interactive: Bool = false) -> some View {
+        #if os(macOS)
+        compatGlass(in: shape)
+            .contentShape(Rectangle())
+        #else
+        compatGlass(interactive: interactive, in: shape)
+            .contentShape(shape)
+        #endif
+    }
+}
+
+/// Every signed-in account's avatar, the first one in front. Wide, they all sit
+/// side by side; narrow, at most two peek out from behind the first. Shown only:
+/// the stack takes no taps.
+private struct LibraryAvatarStack: View {
     typealias Entry = LibraryAccountEntry
 
     let entries: [Entry]
-    let current: MusicProvider?
     let side: CGFloat
-    let select: (MusicProvider) -> Void
+    let fansOut: Bool
 
-    private let step: CGFloat = 14
-    private let maxBehind = 2
-
-    private var index: Int { entries.firstIndex { $0.provider == current } ?? 0 }
+    private var step: CGFloat { fansOut ? side * 0.4 : 14 }
+    private var shownBehind: Int { min(max(entries.count - 1, 0), fansOut ? entries.count : 2) }
 
     var body: some View {
-        let behind = min(entries.count - 1, maxBehind)
+        let behind = shownBehind
         ZStack(alignment: .leading) {
             if entries.isEmpty {
                 placeholder
                     .frame(width: side, height: side)
                     .clipShape(Circle())
             }
-            ForEach(Array(entries.enumerated()), id: \.element.id) { offset, entry in
-                let depth = (offset - index + entries.count) % entries.count
-                if depth <= behind {
-                    avatar(entry)
-                        .frame(width: side, height: side)
-                        .clipShape(Circle())
-                        .overlay(Circle().strokeBorder(.background, lineWidth: depth == 0 ? 0 : 2))
-                        .scaleEffect(1 - CGFloat(depth) * 0.12, anchor: .trailing)
-                        .offset(x: CGFloat(depth) * step)
-                        .opacity(depth == 0 ? 1 : 0.75 - Double(depth) * 0.15)
-                        .zIndex(Double(entries.count - depth))
-                }
+            ForEach(Array(entries.prefix(behind + 1).enumerated()), id: \.element.id) { depth, entry in
+                avatar(entry)
+                    .frame(width: side, height: side)
+                    .clipShape(Circle())
+                    .overlay(Circle().strokeBorder(.background, lineWidth: depth == 0 ? 0 : 2))
+                    .scaleEffect(fansOut ? 1 : 1 - CGFloat(depth) * 0.12, anchor: .trailing)
+                    .offset(x: CGFloat(depth) * step)
+                    .opacity(fansOut || depth == 0 ? 1 : 0.75 - Double(depth) * 0.15)
+                    .zIndex(Double(entries.count - depth))
             }
         }
-        .frame(width: side + CGFloat(max(behind, 0)) * step, height: side, alignment: .leading)
-        .contentShape(Rectangle())
-        .onTapGesture { advance(by: 1) }
-        .gesture(
-            DragGesture(minimumDistance: 12)
-                .onEnded { value in
-                    guard abs(value.translation.width) > abs(value.translation.height) else { return }
-                    advance(by: value.translation.width < 0 ? 1 : -1)
-                }
-        )
+        .frame(width: side + CGFloat(behind) * step, height: side, alignment: .leading)
+        .animation(.spring(response: 0.38, dampingFraction: 0.82), value: fansOut)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(entries.isEmpty ? String(localized: "未登录") : entries[index].nickname)
-        .accessibilityValue(entries.isEmpty ? "" : entries[index].provider.name)
-        .accessibilityAdjustableAction { direction in
-            switch direction {
-            case .increment: advance(by: 1)
-            case .decrement: advance(by: -1)
-            @unknown default: break
-            }
-        }
-    }
-
-    private func advance(by delta: Int) {
-        guard entries.count > 1 else { return }
-        select(entries[(index + delta + entries.count) % entries.count].provider)
+        .accessibilityLabel(entries.isEmpty ? String(localized: "未登录") : entries.map(\.nickname).joined(separator: "、"))
     }
 
     @ViewBuilder

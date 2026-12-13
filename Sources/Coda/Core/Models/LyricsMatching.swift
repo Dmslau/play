@@ -20,95 +20,26 @@ struct LyricsSelection {
     let response: LyricResponse
 }
 
+/// Picks the lyrics for a track: which provider's hit is the same recording
+/// (`RecordingMatcher` with the `.lyrics` policy) and whose lyrics are best.
 enum LyricsMatching {
-    static func normalized(_ text: String) -> String {
-        let simplified = text.applyingTransform(StringTransform("Traditional-Simplified"), reverse: false) ?? text
-        return simplified.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
-                                  locale: Locale(identifier: "en_US_POSIX"))
-            .filter { $0.isLetter || $0.isNumber }
+    /// Whether a catalog title names the track's song and recording.
+    static func titleMatch(_ title: String, track: Track) -> RecordingMatcher.TitleMatch? {
+        RecordingMatcher.titleMatch(title, target: RecordingTarget(track: track))
     }
 
-    static func artists(in text: String) -> [String] {
-        text.components(separatedBy: CharacterSet(charactersIn: "/、,，;&＆"))
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-    }
-
-    /// Whether a catalog title names the track's song and recording: equal
-    /// base titles (or one's annotation or the track's alias naming the other)
-    /// and exactly the same version tags. Annotations such as translations or
-    /// "电视剧《X》插曲" never decide identity; Live, 伴奏 or Remix always do.
-    ///
-    /// Lyric catalogs often drop "(Live)" from a live recording's title
-    /// (Kugou lists "出现又离开 (Live)" as "出现又离开"). An untagged title
-    /// may therefore name a Live track, but only with near-identical duration
-    /// (`needsDuration`). The reverse, a Live title for a studio track, and
-    /// any other missing tag (伴奏 has the original's exact length) still fail.
-    static func titleMatch(_ title: String, track: Track) -> (exact: Bool, sameBase: Bool, needsDuration: Bool)? {
-        let found = LyricsTitle(title), own = LyricsTitle(track.name)
-        let untaggedLive = found.versions.isEmpty && own.versions == ["live"]
-        guard !found.base.isEmpty, found.versions == own.versions || untaggedLive else { return nil }
-        if found.base == own.base { return (normalized(title) == normalized(track.name), true, untaggedLive) }
-        let ownNames = own.names(aliases: track.alias + track.transNames)
-        return found.names().isDisjoint(with: ownNames) ? nil : (false, false, untaggedLive)
-    }
-
-    /// Provider artist keys, split only when the whole string is not already
-    /// one of the track's artists (band names may contain '&' or '/').
-    private static func artistKeys(_ artists: [String], expected: [Set<String>]) -> Set<String> {
-        Set(artists.flatMap { artist -> [String] in
-            let key = LyricsArtistName.key(artist)
-            return expected.contains { $0.contains(key) } ? [key] : self.artists(in: artist).map(LyricsArtistName.key)
-        }.filter { !$0.isEmpty })
-    }
-
+    /// Whether the track's main artist is credited, by name or catalog alias.
     static func artistMatches(_ artists: [String], track: Track) -> Bool {
-        let expected = LyricsArtistAliases.shared.keys(for: track)
-        guard let primary = expected.first else { return false }
-        return !primary.isDisjoint(with: artistKeys(artists, expected: expected))
+        RecordingMatcher.creditsMainArtist(artists, target: RecordingTarget(track: track))
     }
 
-    /// Identity is a gate, rather than a bonus that word timing could outweigh.
-    ///
-    /// The primary artist must match by name or catalog alias. One narrow
-    /// exception covers instrumentals that catalogs credit under another name
-    /// ("Yiruma" / "李闰珉"): the same base title and version and a duration
-    /// within two seconds. Sung lyrics never take it, even on the same album:
-    /// covers reuse titles, lengths and album names. `instrumental` is nil
-    /// while a provider pre-filters hits whose lyrics are not yet known. The
-    /// path scores well below any artist match.
+    /// How closely a hit's metadata names the track's recording; nil when it
+    /// does not. `instrumental` is nil while a provider pre-filters hits whose
+    /// lyrics are not yet known.
     static func metadataScore(title: String, artists: [String], album: String?,
                               duration: TimeInterval?, track: Track, instrumental: Bool? = nil) -> Double? {
-        guard let match = titleMatch(title, track: track) else { return nil }
-        var score: Double = 40 + (match.exact ? 4 : match.sameBase ? 0 : -4)
-        var delta: TimeInterval?
-        if let duration, duration.isFinite, duration > 0, track.duration > 0 {
-            let difference = abs(duration - track.duration)
-            // Short songs need a tighter bound; twelve seconds is the ceiling.
-            guard difference <= min(12, max(3, track.duration * 0.04)) else { return nil }
-            delta = difference
-            score += max(0, 18 - difference * 2)
-        }
-        if match.needsDuration {
-            guard let delta, delta <= 2 else { return nil }
-            score -= 6
-        }
-        let albumKey = album.map { LyricsTitle($0).base } ?? ""
-        let expectedAlbum = LyricsTitle(track.album.name).base
-        let sameAlbum = !albumKey.isEmpty && albumKey == expectedAlbum
-        if !albumKey.isEmpty, !expectedAlbum.isEmpty {
-            score += sameAlbum ? 12 : -6
-        }
-        let expected = LyricsArtistAliases.shared.keys(for: track)
-        let found = artistKeys(artists, expected: expected)
-        let matched = expected.map { !$0.isDisjoint(with: found) }
-        if matched.first == true {
-            let artistScore = 30 * Double(matched.filter { $0 }.count) / Double(expected.count)
-            // Extra artists can indicate a different duet or cover recording.
-            let extras = found.filter { key in !expected.contains { $0.contains(key) } }.count
-            return score + artistScore - min(8, Double(extras) * 4)
-        }
-        guard match.sameBase, let delta, delta <= 2, instrumental != false else { return nil }
-        return score - 15
+        RecordingMatcher.score(title: title, artists: artists, album: album, duration: duration,
+                               target: RecordingTarget(track: track), policy: .lyrics, instrumental: instrumental)
     }
 
     /// Score real word coverage rather than trusting a provider's format label.
@@ -132,7 +63,7 @@ enum LyricsMatching {
                       word.start >= end - 0.05, duration <= 0 || word.end <= duration + 10 else { return false }
                 end = word.end
             }
-            return normalized(words.map(\.text).joined()) == normalized(line.text)
+            return RecordingMatcher.normalized(words.map(\.text).joined()) == RecordingMatcher.normalized(line.text)
         }.count
         let wordBonus = 24 * Double(timed) / Double(lines.count)
         let translated = lines.filter { $0.translation?.isEmpty == false }.count
@@ -144,13 +75,23 @@ enum LyricsMatching {
     }
 
     static func score(_ candidate: LyricsCandidate, for track: Track) -> Double? {
+        score(candidate, for: track, instrumental: { isInstrumental(candidate) })
+    }
+
+    /// `instrumental` is asked at most once; parsing a candidate is the
+    /// expensive part of matching.
+    private static func score(_ candidate: LyricsCandidate, for track: Track,
+                              instrumental: () -> Bool) -> Double? {
         guard candidate.source != .automatic,
               let quality = qualityScore(candidate.response, duration: track.duration, track: track) else { return nil }
-        if candidate.matchedByID { return 100 + quality }
+        // AMLL TTML is reviewed by hand and carries vocalists and background
+        // vocals no other source has; it wins over equally matched platforms.
+        let curated: Double = candidate.response.ttml != nil ? 4 : 0
+        if candidate.matchedByID { return 100 + quality + curated }
         guard let metadata = metadataScore(title: candidate.title, artists: candidate.artists, album: candidate.album,
                                            duration: candidate.duration, track: track,
-                                           instrumental: isInstrumental(candidate)) else { return nil }
-        return metadata + quality
+                                           instrumental: instrumental()) else { return nil }
+        return metadata + quality + curated
     }
 
     /// Each platform reports instrumentals its own way; providers translate
@@ -160,8 +101,16 @@ enum LyricsMatching {
     /// mismatched recording (an accompaniment upload) is the likelier error.
     static func best(_ candidates: [LyricsCandidate], for track: Track) -> LyricsSelection? {
         let scored = candidates.compactMap { candidate -> (candidate: LyricsCandidate, score: Double, instrumental: Bool)? in
-            guard let score = score(candidate, for: track) else { return nil }
-            return (candidate, score, isInstrumental(candidate))
+            // Parsed once for both the score and the vote below.
+            var known: Bool?
+            let instrumental = {
+                if let known { return known }
+                let value = isInstrumental(candidate)
+                known = value
+                return value
+            }
+            guard let score = score(candidate, for: track, instrumental: instrumental) else { return nil }
+            return (candidate, score, instrumental())
         }
         if let native = scored.first(where: { $0.candidate.matchedByID && $0.instrumental }) {
             return LyricsSelection(source: native.candidate.source, response: native.candidate.response)
@@ -183,20 +132,32 @@ enum LyricsMatching {
 /// selection always makes a fresh request; errors never poison later retries.
 actor LyricsSelectionCache {
     static let shared = LyricsSelectionCache()
-    private var entries: [Track: (date: Date, selection: LyricsSelection)] = [:]
+    typealias Entry = (selection: LyricsSelection, checks: [LyricsSource: Bool])
+    private var entries: [Track: (date: Date, entry: Entry)] = [:]
 
-    func value(for track: Track) -> LyricsSelection? {
-        guard let entry = entries[track], Date().timeIntervalSince(entry.date) < 900 else {
+    func value(for track: Track) -> Entry? {
+        guard let cached = entries[track], Date().timeIntervalSince(cached.date) < 900 else {
             entries[track] = nil
             return nil
         }
-        return entry.selection
+        return cached.entry
     }
 
-    func store(_ selection: LyricsSelection, for track: Track) {
+    func store(_ selection: LyricsSelection, checks: [LyricsSource: Bool] = [:], for track: Track) {
         if entries.count >= 40, let oldest = entries.min(by: { $0.value.date < $1.value.date })?.key {
             entries[oldest] = nil
         }
-        entries[track] = (Date(), selection)
+        entries[track] = (Date(), (selection, checks))
     }
+
+    func clear() {
+        entries.removeAll()
+    }
+}
+
+/// Which providers an automatic search found lyrics in, kept with the cached
+/// selection so a cache hit can grey out the same menu items.
+actor LyricsSourceChecks {
+    private(set) var values: [LyricsSource: Bool] = [:]
+    func record(_ source: LyricsSource, _ hasLyrics: Bool) { values[source] = hasLyrics }
 }

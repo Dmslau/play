@@ -14,16 +14,24 @@ struct ArtworkColors: Equatable {
 }
 
 enum ArtworkPalette {
-    private static var cache: [String: ArtworkColors] = [:]
+    private final class Box: NSObject {
+        let colors: ArtworkColors
+        init(_ colors: ArtworkColors) { self.colors = colors }
+    }
+
+    private nonisolated(unsafe) static let cache: NSCache<NSString, Box> = {
+        let cache = NSCache<NSString, Box>()
+        cache.countLimit = 256
+        return cache
+    }()
 
     @MainActor
     static func extract(from image: PlatformImage, cacheKey: String) -> ArtworkColors {
-        if let cached = cache[cacheKey] {
-            return cached
+        if let cached = cache.object(forKey: cacheKey as NSString) {
+            return cached.colors
         }
         let colors = compute(from: image)
-        if cache.count > 200 { cache.removeAll() }
-        cache[cacheKey] = colors
+        cache.setObject(Box(colors), forKey: cacheKey as NSString)
         return colors
     }
 

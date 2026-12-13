@@ -47,66 +47,68 @@ actor DetailArtworkProvider {
         return cache
     }()
 
+    private var inflight: [URL: Task<DetailArtworkAssets?, Never>] = [:]
+
     func cachedAssets(for url: URL) -> DetailArtworkAssets? {
         cache.object(forKey: url as NSURL)?.assets
     }
 
     func assets(for url: URL) async -> DetailArtworkAssets? {
         if let cached = cache.object(forKey: url as NSURL) { return cached.assets }
-        do {
-            var requestURL = url
-            if url.host?.hasSuffix(".music.126.net") == true,
-               var components = URLComponents(url: url, resolvingAgainstBaseURL: false) {
-                var items = components.queryItems ?? []
-                items.removeAll { $0.name.caseInsensitiveCompare("param") == .orderedSame }
-                items.append(URLQueryItem(name: "param", value: "160y160"))
-                components.queryItems = items
-                requestURL = components.url ?? url
-            }
-            let (data, _) = try await URLSession.shared.data(from: requestURL)
-            try Task.checkCancellation()
-            guard var image = CIImage(data: data, options: [.applyOrientationProperty: true]) else {
-                return nil
-            }
-            let dimension = max(image.extent.width, image.extent.height)
-            if dimension > 160 {
-                let scale = CIFilter.lanczosScaleTransform()
-                scale.inputImage = image
-                scale.scale = Float(160 / dimension)
-                scale.aspectRatio = 1
-                image = scale.outputImage ?? image
-            }
-            let average = CIFilter.areaAverage()
-            average.inputImage = image
-            average.extent = image.extent
-            var pixel = [UInt8](repeating: 0, count: 4)
-            guard let averageImage = average.outputImage else { return nil }
-            context.render(averageImage, toBitmap: &pixel, rowBytes: 4,
-                           bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
-                           format: .RGBA8, colorSpace: colorSpace)
-            let red = Double(pixel[0]) / 255
-            let green = Double(pixel[1]) / 255
-            let blue = Double(pixel[2]) / 255
-            let isDark = red * 0.2126 + green * 0.7152 + blue * 0.0722 < 0.52
-            let sourceWeight = isDark ? 0.38 : 0.30
-            let neutral = isDark ? 0.055 * 0.62 : 0.94 * 0.70
-            let blur = CIFilter.gaussianBlur()
-            blur.inputImage = image.clampedToExtent()
-            blur.radius = 18
-            let blurred = blur.outputImage.flatMap {
-                context.createCGImage($0.cropped(to: image.extent.integral), from: image.extent.integral,
-                                      format: .RGBA8, colorSpace: colorSpace)
-            }
-            let assets = DetailArtworkAssets(red: red * sourceWeight + neutral,
-                                                   green: green * sourceWeight + neutral,
-                                                   blue: blue * sourceWeight + neutral,
-                                                   isDark: isDark, blurredImage: blurred)
-            cache.setObject(Box(assets), forKey: url as NSURL,
-                            cost: blurred.map { $0.width * $0.height * 4 } ?? 0)
-            return assets
-        } catch {
+        if let existing = inflight[url] { return await existing.value }
+        let task = Task<DetailArtworkAssets?, Never> {
+            await computeAssets(for: url)
+        }
+        inflight[url] = task
+        let result = await task.value
+        inflight[url] = nil
+        return result
+    }
+
+    private func computeAssets(for url: URL) async -> DetailArtworkAssets? {
+        let requestURL = url.absoluteString.resizedImageURL(160) ?? url
+        guard let platformImage = await ImageCache.shared.image(for: requestURL),
+              !Task.isCancelled,
+              let cgImage = platformImage.cgImageRef else {
             return nil
         }
+        var image = CIImage(cgImage: cgImage)
+        let dimension = max(image.extent.width, image.extent.height)
+        if dimension > 160 {
+            let scale = CIFilter.lanczosScaleTransform()
+            scale.inputImage = image
+            scale.scale = Float(160 / dimension)
+            scale.aspectRatio = 1
+            image = scale.outputImage ?? image
+        }
+        let average = CIFilter.areaAverage()
+        average.inputImage = image
+        average.extent = image.extent
+        var pixel = [UInt8](repeating: 0, count: 4)
+        guard let averageImage = average.outputImage else { return nil }
+        context.render(averageImage, toBitmap: &pixel, rowBytes: 4,
+                       bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
+                       format: .RGBA8, colorSpace: colorSpace)
+        let red = Double(pixel[0]) / 255
+        let green = Double(pixel[1]) / 255
+        let blue = Double(pixel[2]) / 255
+        let isDark = red * 0.2126 + green * 0.7152 + blue * 0.0722 < 0.52
+        let sourceWeight = isDark ? 0.38 : 0.30
+        let neutral = isDark ? 0.055 * 0.62 : 0.94 * 0.70
+        let blur = CIFilter.gaussianBlur()
+        blur.inputImage = image.clampedToExtent()
+        blur.radius = 18
+        let blurred = blur.outputImage.flatMap {
+            context.createCGImage($0.cropped(to: image.extent.integral), from: image.extent.integral,
+                                  format: .RGBA8, colorSpace: colorSpace)
+        }
+        let assets = DetailArtworkAssets(red: red * sourceWeight + neutral,
+                                         green: green * sourceWeight + neutral,
+                                         blue: blue * sourceWeight + neutral,
+                                         isDark: isDark, blurredImage: blurred)
+        cache.setObject(Box(assets), forKey: url as NSURL,
+                        cost: blurred.map { $0.width * $0.height * 4 } ?? 0)
+        return assets
     }
 }
 
@@ -157,7 +159,7 @@ struct DetailArtworkBackground: ViewModifier {
                         value: usesArtworkBackground ? palette.background : nil)
             .environment(\.colorScheme, usesArtworkBackground ? (foregroundScheme ?? systemScheme) : systemScheme)
             #if os(iOS)
-            .toolbarColorScheme(usesArtworkBackground ? (foregroundScheme ?? systemScheme) : systemScheme, for: .navigationBar, .tabBar)
+            .modifier(LegacyBarColorScheme(scheme: usesArtworkBackground ? (foregroundScheme ?? systemScheme) : systemScheme))
             #endif
             .task(id: "\(artworkURL ?? ""):\(usesArtworkBackground)") {
                 guard usesArtworkBackground,
@@ -204,3 +206,22 @@ struct DetailArtworkBackground: ViewModifier {
         .clipped()
     }
 }
+
+#if os(iOS)
+/// Before iOS 26 the bars follow the artwork's light/dark verdict. From iOS 26
+/// on they are Liquid Glass, which picks light or dark from what is actually
+/// beneath it; a fixed scheme stops that, and leaves the tab bar at odds with
+/// the mini player above it.
+private struct LegacyBarColorScheme: ViewModifier {
+    let scheme: ColorScheme
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content
+        } else {
+            content.toolbarColorScheme(scheme, for: .navigationBar, .tabBar)
+        }
+    }
+}
+#endif

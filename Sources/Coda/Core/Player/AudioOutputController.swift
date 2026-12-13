@@ -165,7 +165,7 @@ final class AudioOutputController: ObservableObject {
         case .suppressed(let retryAt):
             if announcedBreakerUntil != retryAt {
                 announcedBreakerUntil = retryAt
-                PlaybackJournal.note("output device change suppressed (flapping)")
+                PlaybackDiagnostics.note("output device change suppressed (flapping)")
             }
             scheduleSettle(at: retryAt)
         }

@@ -39,8 +39,7 @@ final class DockMenu: NSObject, NSMenuDelegate {
                                    action: nil, keyEquivalent: "")
         let orderMenu = NSMenu()
         orderMenu.autoenablesItems = false
-        for order in QueueOrder.allCases
-        where order != .autoMix || player.autoMixOrderAvailable {
+        for order in QueueOrder.allCases {
             let item = add(to: orderMenu, title: order.menuTitle,
                            action: #selector(setQueueOrder(_:)), enabled: true)
             item.representedObject = order.rawValue

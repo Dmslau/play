@@ -148,12 +148,10 @@ struct LyricsPanel: View {
             .multilineTextAlignment(.leading)
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
-            .opacity(isActive ? 1 : 0.75)
-            .blur(radius: isActive || isUserScrolling ? 0 : 0.3)
+            .opacity(isActive ? 1 : 0.72)
         }
         .buttonStyle(.plain)
         .animation(.spring(response: 0.4, dampingFraction: 0.8), value: isActive)
-        .animation(.easeOut(duration: 0.25), value: isUserScrolling)
     }
 }
 
@@ -163,8 +161,9 @@ struct QueuePanel: View {
     @EnvironmentObject private var player: PlayerService
 
     var body: some View {
+        let upcoming = player.upcomingTracks
         VStack(spacing: 0) {
-            header
+            header(upcomingCount: upcoming.count)
             Divider().opacity(0.3)
             if let current = player.currentTrack {
                 ScrollView(showsIndicators: false) {
@@ -174,10 +173,10 @@ struct QueuePanel: View {
                         sectionLabel("正在播放")
                         QueueRow(track: current, isCurrent: true)
 
-                        if !player.upcomingTracks.isEmpty {
+                        if !upcoming.isEmpty {
                             sectionLabel("即将播放")
                                 .padding(.top, Theme.Spacing.control)
-                            ForEach(Array(player.upcomingTracks.prefix(100).enumerated()),
+                            ForEach(Array(upcoming.prefix(100).enumerated()),
                                     id: \.offset) { index, track in
                                 QueueRow(track: track, isCurrent: false, upcomingIndex: index)
                             }
@@ -206,11 +205,11 @@ struct QueuePanel: View {
         )
     }
 
-    private var header: some View {
+    private func header(upcomingCount: Int) -> some View {
         HStack {
             Text("播放队列")
                 .font(Theme.Typography.cardTitle)
-            Text("\(player.upcomingTracks.count + (player.hasCurrentTrack ? 1 : 0)) 首")
+            Text("\(upcomingCount + (player.hasCurrentTrack ? 1 : 0)) 首")
                 .font(Theme.Typography.caption)
                 .foregroundStyle(.tertiary)
             Spacer()
@@ -243,7 +242,7 @@ private struct QueueRow: View {
     let isCurrent: Bool
     var upcomingIndex: Int? = nil
 
-    @EnvironmentObject private var player: PlayerService
+    private var player: PlayerService { .shared }
     @State private var isHovering = false
 
     var body: some View {

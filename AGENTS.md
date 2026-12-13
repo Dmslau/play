@@ -7,6 +7,14 @@
 - 不要用 `contentShape` 限制滚动视图的命中区域来修：在 iOS 16 上会让滚动视图吞掉自身行/卡片的点击（已实测）。也不要删掉或缩小 `fingerTouchClearance`，否则货架卡片靠边的手指点击会再次失效（0.1.2 修复的问题）。
 - 修改涉及横向货架、分区标题或其上方控件后，需在 iOS 16.4 模拟器上验证：点标题能进入二级页面，货架内的行/卡片仍可点击。模拟器无法复现手指接触半径，靠边点击需由用户在 iPadOS 16 真机确认。
 
+## iOS 16 图标按钮手指点不中（只有 Apple Pencil 能点的反复问题）
+
+- 根因：iOS 26 以下 `compatGlass` 走 `LegacyGlassBackground`，该背景带 `allowsHitTesting(false)`；按钮样式 `.plain` / `.pressable` 又只以标签的不透明像素作为命中区域。于是玻璃圆/胶囊里只剩图标笔画可点，空白处不响应。Apple Pencil 落点精确能点中笔画；手指按接触半径判定，会被旁边实心背景的大控件（如“播放”胶囊）抢走，表现为手指点不开、Pencil 能点。iOS 26 原生 `glassEffect` 可命中，因此只在低版本复现。
+- 规则：凡是标签为“图标 + `.frame` + `compatGlass` / 透明背景”的 `Button`、`Menu` 标签，必须在 frame 与背景之后加 `.contentShape(形状)`，形状与可见外形一致（圆形按钮用 `Circle()`，方形点击区用 `Rectangle()`）。macOS 分支已有 `.contentShape(Rectangle())` 的保持不变；iOS 分支不要遗漏。只有 `.frame` 没有不透明背景的纯图标按钮（如 44pt 的行内暂停/取消）同样要加 `.contentShape(Rectangle())`。
+- 已修复示例：`PlaylistMoreLabel`、`HistorySourceMenu`（`PlaylistDetailHero.swift`），下载任务行的控制按钮（`DownloadedMusicView.swift`），添加到歌单面板的“新建歌单”按钮（`NowPlayingAddToPlaylistColumn.swift`）；`PlaylistPrimaryActions` 的收藏按钮与 `DownloadTasksButton(compact:)` 原本就有。
+- 另一种同样表现的原因：小按钮紧贴在带 `DragGesture(minimumDistance: 0)` 的控件（如进度条 `PlayerSlider`）旁边。iPad 手指接触半径约 30pt，会伸进相邻手势区域，iOS 16 把触摸交给那个手势视图，按钮收不到点击。这种情况加 `contentShape` 无效；做法是在两者共同的父视图上加 `simultaneousGesture(SpatialTapGesture())`，按点击位置是否落在按钮实际绘制的外形内（测量出的 frame，与显示面积一致，不额外放宽）转发同一动作，且该父视图不能在按钮自身的命中路径上（否则 Pencil 点击会触发两次）。示例：播放页音质按钮（`NowPlayingScrubber` 与 `NowPlayingQualityControl.open`）。
+- 模拟器鼠标点击是精确点，无法复现此问题；新增或修改这类按钮后，需由用户在 iPadOS 16 真机用手指确认。
+
 ## 真机自动化检查与测试
 
 - 默认不要唤起 iPhone / iPad 上显示“Automation Running”的自动化测试，包括 XCUITest、测试 Runner 和通过 `xcodebuild test` / `test-without-building` 启动的真机测试。

@@ -1,5 +1,7 @@
 # Beans-Music
 
+> 2026-12-10 起，应用不再内置音乐平台。QQ 音乐与酷狗的接口、登录实现已移至 `coda-plugins` 仓库的插件；本仓库中仍有改编自该项目的 `ProviderModels.swift` 与 `ProviderRequestError.swift`。
+
 Source: https://github.com/XIaodou0416/Beans-Music
 
 Revision: `f9881318caf774129205c3160510ef0dfa318adc`

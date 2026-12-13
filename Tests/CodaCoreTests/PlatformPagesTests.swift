@@ -10,7 +10,7 @@ import Testing
         try JSONDecoder().decode(type, from: JSONSerialization.data(withJSONObject: object))
     }
 
-    private func albums(_ items: [(Int, String, String, Int)]) throws -> NeteaseAPI.SearchResult {
+    private func albums(_ items: [(Int, String, String, Int)]) throws -> SearchPage {
         let albums = try items.map {
             try decode(AlbumSummary.self, ["id": $0.0, "name": $0.1, "artist": ["name": $0.2], "size": $0.3, "picUrl": "https://a/c.jpg"])
         }
@@ -18,7 +18,7 @@ import Testing
                      songCount: nil, albumCount: nil, artistCount: nil, playlistCount: nil)
     }
 
-    private func artists(_ items: [(Int, String)]) throws -> NeteaseAPI.SearchResult {
+    private func artists(_ items: [(Int, String)]) throws -> SearchPage {
         let artists = try items.map { try decode(ArtistSummary.self, ["id": $0.0, "name": $0.1, "picUrl": "https://a/c.jpg"]) }
         return .init(songs: nil, albums: nil, artists: artists, playlists: nil,
                      songCount: nil, albumCount: nil, artistCount: nil, playlistCount: nil)

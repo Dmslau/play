@@ -12,6 +12,7 @@ import UIKit
 /// `fileImporter` on iOS 26+ can leave a script file unselectable, while the
 /// UIKit picker with `.item`, multiple selection (which adds the 打开 button)
 /// and `asCopy` lets any file be picked and read after the picker closes.
+/// Folder picks use multiple selection too, but never `asCopy`.
 @MainActor
 final class FilePicker: ObservableObject {
     struct Request {

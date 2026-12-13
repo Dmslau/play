@@ -1,4 +1,3 @@
-#if os(iOS) || CODA_STREAMING_TESTS
 //
 //  Created by Dimitrios Chatzieleftheriou on 4/03/2024.
 //  Copyright © 2024 Decimal. All rights reserved.
@@ -186,4 +185,3 @@ extension ExpressibleByIntegerLiteral {
         self.init(data: Data(data))
     }
 }
-#endif

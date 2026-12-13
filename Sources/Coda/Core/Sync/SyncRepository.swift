@@ -5,7 +5,8 @@ import os
 /// access through both iCloud containers and user-authorized File Provider folders.
 actor SyncRepository {
     enum Domain: String, CaseIterable {
-        case playback, preferences, login
+        // Plugins come before the accounts that need them.
+        case playback, preferences, plugins, accounts
     }
 
     private var directory: URL?
@@ -139,7 +140,10 @@ actor SyncRepository {
         decodedFiles = decodedFiles.filter { FileManager.default.fileExists(atPath: $0.key) }
         return try devices.flatMap { device -> [SyncRecord<Payload>] in
             let file = device.appendingPathComponent(domain.rawValue).appendingPathExtension("json")
-            guard FileManager.default.fileExists(atPath: file.path) else { return [] }
+            guard FileManager.default.fileExists(atPath: file.path) else {
+                try requestPlaceholderDownload(of: file)
+                return []
+            }
             do {
                 return try coordinate(file, writing: false) { url in
                     let records: [SyncRecord<Payload>] = try self.readVersions(at: url)
@@ -149,10 +153,12 @@ actor SyncRepository {
                     return records
                 }
             } catch {
-                // Login devices are independent. A malformed or unavailable file
-                // cannot revoke other devices' valid accounts; retry it next round.
-                guard domain == .login else { throw error }
-                log.error("Could not read login for device \(device.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                // Devices are independent here. A malformed file only hides that
+                // device's edits; one still downloading may hold newer ones, so
+                // nothing is decided before it arrives.
+                guard domain == .accounts || domain == .plugins else { throw error }
+                if case SyncError.downloading = error { throw error }
+                log.error("Could not read \(domain.rawValue, privacy: .public) for device \(device.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
                 return []
             }
         }
@@ -214,6 +220,93 @@ actor SyncRepository {
     private func fileKey(for url: URL) -> String {
         url.resolvingSymlinksInPath().path
     }
+
+    /// Before iOS 17 a file that is not downloaded yet is only a hidden
+    /// `.name.icloud` placeholder, which must not be taken for a missing file.
+    private func requestPlaceholderDownload(of file: URL) throws {
+        let placeholder = file.deletingLastPathComponent().appendingPathComponent(".\(file.lastPathComponent).icloud")
+        guard FileManager.default.fileExists(atPath: placeholder.path) else { return }
+        try? FileManager.default.startDownloadingUbiquitousItem(at: file)
+        throw SyncError.downloading
+    }
+
+    // MARK: - Plugin packages
+
+    /// Each device keeps the packages its own record names, so a package
+    /// never disappears because another device cleaned up.
+    private func packagesDirectory(_ root: URL, deviceID: UUID) -> URL {
+        root.appendingPathComponent("Devices/\(deviceID.uuidString)/Packages", isDirectory: true)
+    }
+
+    private static func packageName(_ digest: String) throws -> String {
+        guard digest.count == 64, digest.allSatisfy({ $0.isHexDigit }) else { throw SyncError.invalidRecord }
+        return digest + ".json"
+    }
+
+    func hasPackage(_ digest: String, deviceID: UUID) -> Bool {
+        guard let directory, let name = try? Self.packageName(digest) else { return false }
+        let file = packagesDirectory(directory, deviceID: deviceID).appendingPathComponent(name)
+        return [file, file.deletingLastPathComponent().appendingPathComponent(".\(name).icloud")]
+            .contains { FileManager.default.fileExists(atPath: $0.path) }
+    }
+
+    func writePackage(_ files: [String: Data], digest: String, deviceID: UUID, connectionID: UUID) throws {
+        let directory = try connectedDirectory(connectionID: connectionID)
+        let file = packagesDirectory(directory, deviceID: deviceID).appendingPathComponent(try Self.packageName(digest))
+        let data = try JSONEncoder().encode(files)
+        try coordinate(file.deletingLastPathComponent(), writing: true) { url in
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        }
+        try coordinate(file, writing: true) { try data.write(to: $0, options: .atomic) }
+    }
+
+    /// The files of a package from whichever device has it. The record can
+    /// arrive before the package, which then counts as still downloading.
+    func readPackage(_ digest: String, connectionID: UUID) throws -> [String: Data] {
+        let directory = try connectedDirectory(connectionID: connectionID)
+        let name = try Self.packageName(digest)
+        let devices = directory.appendingPathComponent("Devices", isDirectory: true)
+        let identities = ((try? FileManager.default.contentsOfDirectory(atPath: devices.path)) ?? []).compactMap(UUID.init(uuidString:))
+        for device in identities {
+            let file = packagesDirectory(directory, deviceID: device).appendingPathComponent(name)
+            guard FileManager.default.fileExists(atPath: file.path) else {
+                try? requestPlaceholderDownload(of: file)
+                continue
+            }
+            let values = try? file.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey])
+            if values?.ubiquitousItemDownloadingStatus == .notDownloaded {
+                try? FileManager.default.startDownloadingUbiquitousItem(at: file)
+                continue
+            }
+            let files = try? coordinate(file, writing: false) { url in
+                try JSONDecoder().decode([String: Data].self, from: Data(contentsOf: url))
+            }
+            if let files { return files }
+        }
+        throw SyncError.downloading
+    }
+
+    /// Cleanup is best effort: a leftover package only takes space.
+    func prunePackages(keeping digests: Set<String>, deviceID: UUID) {
+        guard let directory else { return }
+        let folder = packagesDirectory(directory, deviceID: deviceID)
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        where name.hasSuffix(".json") && !name.hasPrefix(".") && !digests.contains(String(name.dropLast(5))) {
+            try? coordinate(folder.appendingPathComponent(name), writing: true) { try FileManager.default.removeItem(at: $0) }
+        }
+    }
+
+    /// Older builds kept this device's NetEase cookies in `login.json`;
+    /// `accounts.json` replaced it.
+    func removeRetiredLogin(deviceID: UUID, connectionID: UUID) {
+        guard self.connectionID == connectionID, let directory else { return }
+        let file = directory.appendingPathComponent("Devices/\(deviceID.uuidString)/login.json")
+        guard FileManager.default.fileExists(atPath: file.path) else { return }
+        try? coordinate(file, writing: true) { try FileManager.default.removeItem(at: $0) }
+    }
+
+    /// The connected folder's name, shown in settings.
+    var directoryName: String? { directory?.lastPathComponent }
 
     func write<Payload: Codable>(_ record: SyncRecord<Payload>, domain: Domain, connectionID: UUID) throws {
         let directory = try connectedDirectory(connectionID: connectionID)

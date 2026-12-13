@@ -12,7 +12,7 @@ struct PlatformPage {
     /// Tried in order until one finds the page.
     let keywords: [String]
 
-    var type: NeteaseAPI.SearchType { kind == .album ? .albums : .artists }
+    var type: SearchKind { kind == .album ? .albums : .artists }
 
     static func album(_ album: AlbumDetail, id: Int, tracks: [Track], provider: MusicProvider) -> PlatformPage {
         // Some platforms leave the artist out of the album's own details.

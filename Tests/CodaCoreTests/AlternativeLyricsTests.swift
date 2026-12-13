@@ -171,8 +171,8 @@ import Testing
     }
 
     @Test func supportsTraditionalChineseWithoutRemovingVersionNames() throws {
-        #expect(LyricsMatching.normalized("晴天（現場版）") == LyricsMatching.normalized("晴天 (现场版)"))
-        #expect(LyricsMatching.normalized("晴天（現場版）") != LyricsMatching.normalized("晴天"))
+        #expect(RecordingMatcher.normalized("晴天（現場版）") == RecordingMatcher.normalized("晴天 (现场版)"))
+        #expect(RecordingMatcher.normalized("晴天（現場版）") != RecordingMatcher.normalized("晴天"))
     }
 
     @Test func artistSeparatorsDoNotBreakBandNames() throws {
@@ -209,6 +209,30 @@ import Testing
             throw AlternativeLyricsAPI.Failure.invalidResponse
         }
         #expect(result.source == .qishui)
+    }
+
+    @Test func automaticReportsWhichProvidersHaveLyrics() async throws {
+        let good = try candidate(.qishui)
+        let checks = LyricsSourceChecks()
+        _ = try await AlternativeLyricsAPI.automatic(track: try track(), timeout: 0.04,
+            onChecked: { source, hasLyrics in await checks.record(source, hasLyrics) }) { source in
+            switch source {
+            case .qishui: return [good]
+            case .kugou: throw AlternativeLyricsAPI.Failure.noMatch
+            case .lrclib:
+                try await Task.sleep(nanoseconds: 5_000_000_000)
+                return []
+            case .bodian: throw AlternativeLyricsAPI.Failure.invalidResponse
+            default: return []
+            }
+        }
+        let values = await checks.values
+        #expect(values[.qishui] == true)
+        #expect(values[.kugou] == false)
+        #expect(values[.netease] == false)
+        // A failure or timeout says nothing about the song.
+        #expect(values[.lrclib] == nil)
+        #expect(values[.bodian] == nil)
     }
 
     @Test func noMatchAndCancellationArePropagated() async throws {
@@ -248,8 +272,119 @@ import Testing
         let cache = LyricsSelectionCache(), first = try track()
         let selection = LyricsSelection(source: .kugou, response: try candidate(.kugou, wordTimed: true).response)
         await cache.store(selection, for: first)
-        #expect(await cache.value(for: first)?.source == .kugou)
+        #expect(await cache.value(for: first)?.selection.source == .kugou)
         #expect(await cache.value(for: try track(album: "其他专辑")) == nil)
         #expect(await cache.value(for: try track(duration: 280000)) == nil)
+    }
+
+    @Test func lyricsSourceNormalizesQQAndSupportsThirdPartyPlugins() throws {
+        #expect(LyricsSource(rawValue: "qq") == .qqMusic)
+        #expect(LyricsSource(provider: .qq) == .qqMusic)
+        #expect(LyricsSource.qqMusic.provider == .qq)
+        #expect(LyricsSource.netease.provider == .netease)
+        #expect(LyricsSource.amll.provider == nil)
+        #expect(LyricsSource.lrclib.provider == nil)
+
+        let customProvider = try #require(MusicProvider(rawValue: "migu"))
+        let customSource = LyricsSource(provider: customProvider)
+        #expect(customSource.rawValue == "migu")
+        #expect(customSource.provider == customProvider)
+
+        let encoded = try JSONEncoder().encode(customSource)
+        #expect(String(decoding: encoded, as: UTF8.self) == "\"migu\"")
+        #expect(try JSONDecoder().decode(LyricsSource.self, from: encoded) == customSource)
+    }
+
+    @Test func pluginCandidatesMatchCrossPlatformPluginSongs() async throws {
+        // A QQ plugin track (stored with `.plugin(.qq, ...)`) looking for matched lyrics on NetEase, Qishui, Bodian, and a 3rd-party plugin.
+        let qqSong = ProviderSong(
+            id: 0, name: "晴天", artists: "周杰伦", album: "叶惠美", coverURL: nil, duration: 269,
+            reference: .plugin(.qq, [PluginData.handleKey: .string("0039MnYb0qxYhV"), "qqMid": .string("0039MnYb0qxYhV")])
+        )
+        let qqTrack = Track(
+            id: -999, song: qqSong,
+            artists: [ArtistRef(id: 0, name: "周杰伦")],
+            album: AlbumRef(id: 0, name: "叶惠美", picUrl: "")
+        )
+        let wordTimed = try AlternativeLyricsAPI.response(
+            lrc: "[00:10.00]故事的小黄花\n[00:15.00]从出生那年就飘着",
+            yrc: "[10000,5000](10000,2000,0)故事的(12000,3000,0)小黄花\n[15000,5000](15000,2000,0)从出生(17000,3000,0)那年就飘着"
+        )
+
+        for providerID in ["netease", "qishui", "bodian", "custom-lyrics"] {
+            let provider = try #require(MusicProvider(rawValue: providerID))
+            let source = LyricsSource(provider: provider)
+            let hit = ProviderSong(
+                id: provider == .netease ? 186016 : 0,
+                name: "晴天", artists: "周杰伦", album: "叶惠美", coverURL: nil, duration: 269,
+                reference: .plugin(provider, [PluginData.handleKey: .string("id-\(providerID)")])
+            )
+            let candidates = try await AlternativeLyricsAPI.pluginCandidates(
+                track: qqTrack,
+                provider: provider,
+                source: source,
+                ownSong: nil,
+                canSearch: true,
+                search: { _, _ in [hit] },
+                fetchLyrics: { _ in wordTimed }
+            )
+            #expect(candidates.count == 1, "Expected match for \(providerID)")
+            #expect(candidates.first?.source == source)
+            #expect(candidates.first?.id == "id-\(providerID)")
+            #expect(candidates.first?.matchedByID == false)
+        }
+
+        // Same-platform NetEase plugin track uses direct ID lookup without needing search.
+        let neteaseSong = ProviderSong(
+            id: 186016, name: "晴天", artists: "周杰伦", album: "叶惠美", coverURL: nil, duration: 269,
+            reference: .plugin(.netease, [PluginData.handleKey: .string("186016")])
+        )
+        let neteaseTrack = Track(
+            id: 186016, song: neteaseSong,
+            artists: [ArtistRef(id: 0, name: "周杰伦")],
+            album: AlbumRef(id: 0, name: "叶惠美", picUrl: "")
+        )
+        let direct = try await AlternativeLyricsAPI.pluginCandidates(
+            track: neteaseTrack,
+            provider: .netease,
+            source: .netease,
+            ownSong: neteaseSong,
+            canSearch: false,
+            search: { _, _ in Issue.record("Direct ID lookup should not search"); return [] },
+            fetchLyrics: { _ in wordTimed }
+        )
+        #expect(direct.count == 1)
+        #expect(direct.first?.matchedByID == true)
+    }
+
+    @Test func offlineLyricsRefreshesWhenSchemaUpgradesOrNewPluginAppears() throws {
+        let now = Date()
+        let response = try AlternativeLyricsAPI.response(lrc: "[00:10.00]你好世界")
+        let selection = LyricsSelection(source: .qqMusic, response: response)
+
+        var legacy = OfflineLyrics(requested: .automatic, selection: selection, checks: [.qqMusic: true], savedAt: now)
+        legacy.version = nil
+        #expect(!legacy.isFresh(at: now))
+
+        let current = OfflineLyrics(
+            requested: .automatic, selection: selection,
+            checks: [.qqMusic: true], activeProviders: [.amll, .qqMusic, .lrclib], savedAt: now
+        )
+        #expect(current.isFresh(at: now, activeProviders: [.amll, .qqMusic, .lrclib]))
+        #expect(!current.isFresh(at: now, activeProviders: [.amll, .netease, .qqMusic, .lrclib]))
+    }
+
+    @Test func pluginModelsLyricsHandlesQRCAndInstrumental() throws {
+        let qrc = JSONValue.object([
+            "main": .object(["format": .string("qrc"), "encrypted": .bool(false), "text": .string("[10000,2000]Hello (10000,500)world(10500,1500)")]),
+            "lrc": .string(""),
+            "translation": .string("[00:10.00]你好世界"),
+        ])
+        let parsed = LyricsParser.parse(try PluginModels.lyrics(qrc))
+        #expect(parsed.lines.first?.words?.count == 2)
+        #expect(parsed.lines.first?.translation == "你好世界")
+
+        let instrumental = JSONValue.object(["lrc": .string("[00:00:00]此歌曲为没有填词的纯音乐，请您欣赏")])
+        #expect(LyricsParser.parse(try PluginModels.lyrics(instrumental)).isInstrumental)
     }
 }

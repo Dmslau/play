@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 /// A successful response alone makes a resource fresh. Tickets prevent superseded
@@ -67,12 +68,26 @@ private enum SkeletonLayoutUITestGate {
 }
 #endif
 
+/// Exposes only `DownloadManager.network` so every page using `panelRefresh`
+/// does not re-evaluate when download jobs or collections change.
+@MainActor
+private final class DownloadNetworkObserver: ObservableObject {
+    static let shared = DownloadNetworkObserver()
+    @Published private(set) var network: DownloadNetworkState
+
+    private init() {
+        let downloads = DownloadManager.shared
+        network = downloads.network
+        downloads.$network.removeDuplicates().assign(to: &$network)
+    }
+}
+
 /// Runs only while the page is mounted and active. Every resource decides its
 /// own expiry; foreground/network transitions merely ask it to check freshness.
 private struct PanelRefreshModifier: ViewModifier {
     @Environment(\.scenePhase) private var phase
     @EnvironmentObject private var account: AccountStore
-    @ObservedObject private var downloads = DownloadManager.shared
+    @ObservedObject private var networkObserver = DownloadNetworkObserver.shared
     @State private var revision = 0
     @State private var inflight = Inflight()
     let key: String
@@ -94,7 +109,7 @@ private struct PanelRefreshModifier: ViewModifier {
     let action: (Bool) async -> Void
 
     private var context: String {
-        "\(key):\(account.offlineScope ?? "pending"):\(phase):\(downloads.network.connected):\(revision)"
+        "\(key):\(account.offlineScope ?? "pending"):\(phase):\(networkObserver.network.connected):\(revision)"
     }
 
     func body(content: Content) -> some View {
@@ -109,7 +124,7 @@ private struct PanelRefreshModifier: ViewModifier {
                     #endif
                     await run()
                     guard !Task.isCancelled else { return }
-                    guard !downloads.network.isKnown || downloads.network.connected else { return }
+                    guard !networkObserver.network.isKnown || networkObserver.network.connected else { return }
                     do { try await Task.sleep(nanoseconds: 60_000_000_000) }
                     catch { return }
                 } while !Task.isCancelled
@@ -180,11 +195,11 @@ enum SidebarResources {
         return resource
     }
     /// Each account's cloud drive on its own platform.
-    private static var clouds: [String: PanelResource<NeteaseAPI.CloudResponse?>] = [:]
-    static func cloud(_ provider: MusicProvider, userID: String) -> PanelResource<NeteaseAPI.CloudResponse?> {
+    private static var clouds: [String: PanelResource<CloudPage?>] = [:]
+    static func cloud(_ provider: MusicProvider, userID: String) -> PanelResource<CloudPage?> {
         let key = "\(provider.rawValue):\(userID)"
         if let resource = clouds[key] { return resource }
-        let resource = PanelResource<NeteaseAPI.CloudResponse?>(nil)
+        let resource = PanelResource<CloudPage?>(nil)
         clouds[key] = resource
         return resource
     }

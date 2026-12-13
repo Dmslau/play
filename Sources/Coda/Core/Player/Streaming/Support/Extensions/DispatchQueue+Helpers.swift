@@ -1,4 +1,3 @@
-#if os(iOS) || CODA_STREAMING_TESTS
 //
 //  Created by Dimitrios Chatzieleftheriou on 10/06/2020.
 //  Copyright © 2020 Decimal. All rights reserved.
@@ -16,4 +15,3 @@ func asyncOnMain(_ block: @escaping () -> Void) {
 func asyncOnMain(deadline: DispatchTimeInterval, block: @escaping () -> Void) {
     DispatchQueue.main.asyncAfter(deadline: .now() + deadline, execute: block)
 }
-#endif

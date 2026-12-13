@@ -1,4 +1,3 @@
-#if os(iOS) || CODA_STREAMING_TESTS
 //
 //  Created by Dimitrios Chatzieleftheriou on 26/05/2020.
 //  Copyright © 2020 Decimal. All rights reserved.
@@ -161,4 +160,3 @@ private func operationQueue(underlyingQueue: DispatchQueue) -> OperationQueue {
     delegateQueue.name = "com.decimal.session.delegate.queue"
     return delegateQueue
 }
-#endif

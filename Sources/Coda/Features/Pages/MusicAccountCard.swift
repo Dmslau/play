@@ -8,9 +8,9 @@ struct MusicAccountCardSwitchMark: View {
     var body: some View {
         Image(systemName: isOn ? "checkmark" : "minus")
             .font(.system(size: size * 0.46, weight: .bold))
-            .foregroundStyle(isOn ? Theme.accent : .primary)
+            .foregroundStyle(isOn ? Theme.accent : .white)
             .frame(width: size, height: size)
-            .background(isOn ? Color(.systemBackground) : Color.gray.opacity(0.15), in: Circle())
+            .background(isOn ? Color.white : .black.opacity(0.2), in: Circle())
             .accessibilityHidden(true)
     }
 }
@@ -30,9 +30,11 @@ struct MusicAccountCardBackground: View {
     var body: some View {
         switch style {
         case .flowing(let provider):
-            Color(.systemBackground)
+            FlowingMixArtwork(provider: provider, variant: 0, size: size)
         case .muted(let provider):
-            Color(.tertiarySystemBackground)
+            LinearGradient(colors: [provider.palette[1], provider.palette[2]], startPoint: .top, endPoint: .bottom)
+                .saturation(0.22)
+                .overlay(Color.black.opacity(0.18))
         }
     }
 
