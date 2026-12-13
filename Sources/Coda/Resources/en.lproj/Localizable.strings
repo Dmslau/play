@@ -826,3 +826,8 @@
 "已添加 GitHub 音源仓库订阅" = "GitHub source repository subscribed";
 "取消订阅" = "Unsubscribe";
 "输入一个公开的 GitHub 仓库链接进行订阅。订阅后只保存链接，不会立刻导入；点「立即更新音源」时才会把仓库里全部 .js 音源文件拉取并导入，之后每天启动时自动更新一次。" = "Subscribe to a public GitHub repository by link. Subscribing only stores the link; its .js sources are downloaded when you tap Update Sources Now, then refreshed once a day at launch.";
+/* 清空全部音源 */
+"清空所有音源" = "Clear All Sources";
+"清空所有音源？" = "Clear all sources?";
+"将删除全部已导入的第三方音源，此操作不可撤销。" = "This deletes every imported third-party source. It cannot be undone.";
+"将删除全部已导入的第三方音源，此操作不可撤销。已订阅的 GitHub 仓库会在下次更新时重新导入。" = "This deletes every imported third-party source. It cannot be undone. Subscribed GitHub repositories will be imported again on the next update.";

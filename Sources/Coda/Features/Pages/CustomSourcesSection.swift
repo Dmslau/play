@@ -126,6 +126,7 @@ struct CustomSourcesSection: View {
     @ObservedObject var presentation: CustomSourcesPresentation
     @EnvironmentObject private var fileImporter: FilePicker
     @Environment(\.openURL) private var openURL
+    @State private var showingClearAllConfirm = false
 
     var body: some View {
         Section {
@@ -160,11 +161,32 @@ struct CustomSourcesSection: View {
             }
             .modifier(AccountActionStyle())
             if presentation.isImporting { ProgressView("正在导入音源…") }
+
+            // 一键清空，只在确实有音源时出现。
+            if !store.sources.isEmpty {
+                Button(role: .destructive) {
+                    showingClearAllConfirm = true
+                } label: {
+                    actionLabel("清空所有音源", systemImage: "trash")
+                }
+                .modifier(AccountActionStyle())
+                .disabled(presentation.isImporting)
+            }
         } header: {
             SettingsPageHeader("自定义源管理")
         }
         .disabled(presentation.isImporting)
         .task { await store.loadEnabled() }
+        .alert("清空所有音源？", isPresented: $showingClearAllConfirm) {
+            Button("清空", role: .destructive) { CustomSourceStore.shared.removeAll() }
+            Button("取消", role: .cancel) {}
+        } message: {
+            if store.subscribedGitHubRepoURLs.isEmpty {
+                Text("将删除全部已导入的第三方音源，此操作不可撤销。")
+            } else {
+                Text("将删除全部已导入的第三方音源，此操作不可撤销。已订阅的 GitHub 仓库会在下次更新时重新导入。")
+            }
+        }
     }
 
     private func actionLabel(_ title: LocalizedStringKey, systemImage: String) -> some View {

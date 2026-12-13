@@ -456,6 +456,16 @@ public final class CustomSourceStore: ObservableObject {
         }
     }
 
+    /// 清空全部已导入的自定义音源（不可撤销）。
+    func removeAll() {
+        for id in sources.map(\.id) { unload(id) }
+        sources.removeAll()
+        statuses.removeAll()
+        updateNotices.removeAll()
+        save()
+        RunLog.info(.source, "清空全部自定义音源")
+    }
+
     private func unload(_ id: String) {
         measurements.removeValue(forKey: id)?.cancel()
         latencies[id] = nil
