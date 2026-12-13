@@ -1,0 +1,94 @@
+name: 编译 IPA
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  RELEASE_TAG: build-${{ github.run_number }}
+  APP_NAME: Coda
+  # 供 Bark 步骤的 if 判断使用（secrets 上下文不能直接写进 if）
+  BARK_KEY: ${{ secrets.BARK_KEY }}
+  # 与 ci.yml / release.yml 保持一致：0.1.5 用 runner 默认 Xcode 构建出来的包
+  # 在探索页会崩，固定 26.3 才能复现出可用的结果。
+  DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Check pinned Xcode
+        run: |
+          [ -d "$DEVELOPER_DIR" ] || { echo "Pinned Xcode not on this runner: $DEVELOPER_DIR" >&2; exit 1; }
+          xcodebuild -version
+          swift --version
+
+      - name: Cache SwiftPM dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            .build
+            ~/Library/Caches/org.swift.swiftpm
+          key: ${{ runner.os }}-spm-${{ hashFiles('Package.resolved') }}
+          restore-keys: |
+            ${{ runner.os }}-spm-
+
+      - name: Build package first (fast failure)
+        run: swift build
+
+      - name: Cache Xcode DerivedData
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/ios-dd
+          key: ${{ runner.os }}-xcode-deriveddata-${{ hashFiles('Package.resolved') }}
+          restore-keys: |
+            ${{ runner.os }}-xcode-deriveddata-
+
+      - name: Build unsigned iOS IPA
+        run: |
+          xcodebuild -workspace ios/CodaIOS.xcworkspace -scheme CodaIOS \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -derivedDataPath "${{ github.workspace }}/ios-dd" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            build
+          APP="${{ github.workspace }}/ios-dd/Build/Products/Release-iphoneos/CodaIOS.app"
+          mkdir -p "$RUNNER_TEMP/payload/Payload"
+          cp -R "$APP" "$RUNNER_TEMP/payload/Payload/"
+          (cd "$RUNNER_TEMP/payload" && zip -qry "${GITHUB_WORKSPACE}/${APP_NAME}-unsigned.ipa" Payload)
+          ls -la "${GITHUB_WORKSPACE}/${APP_NAME}-unsigned.ipa"
+
+      - name: Verify final file
+        run: test -f "${GITHUB_WORKSPACE}/${APP_NAME}-unsigned.ipa"
+
+      - name: Publish GitHub Release
+        if: success()
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: ${{ env.RELEASE_TAG }}
+          files: ${{ env.APP_NAME }}-unsigned.ipa
+
+      # 没有配 BARK_KEY 就跳过，不要因此把整次构建判成失败。
+      - name: Bark notification
+        if: always() && env.BARK_KEY != ''
+        env:
+          JOB_STATUS: ${{ job.status }}
+          RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          curl --fail-with-body --retry 3 --get \
+            --data-urlencode "title=GitHub Actions ${JOB_STATUS}" \
+            --data-urlencode "body=${GITHUB_REPOSITORY} run #${GITHUB_RUN_NUMBER}: ${RUN_URL}" \
+            "https://api.day.app/${BARK_KEY}"

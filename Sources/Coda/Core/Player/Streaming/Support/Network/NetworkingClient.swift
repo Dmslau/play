@@ -1,0 +1,162 @@
+//
+//  Created by Dimitrios Chatzieleftheriou on 26/05/2020.
+//  Copyright © 2020 Decimal. All rights reserved.
+//
+
+import Foundation
+
+enum DataStreamError: Error {
+    case unknown
+    case sessionDeinit
+}
+
+public enum NetworkError: LocalizedError, Equatable {
+    case failure(Error)
+    case serverError
+    /// The audio server answered, but with this HTTP status instead of audio.
+    case badStatus(Int)
+    case missingData
+    public static func == (lhs: NetworkError, rhs: NetworkError) -> Bool {
+        switch (lhs, rhs) {
+        case (.failure, failure):
+            return true
+        case (.serverError, .serverError):
+            return true
+        case let (.badStatus(left), .badStatus(right)):
+            return left == right
+        case (.missingData, .missingData):
+            return true
+        default:
+            return false
+        }
+    }
+
+    public var errorDescription: String? {
+        switch self {
+        case let .failure(error): return error.localizedDescription
+        case .serverError: return String(localized: "音频服务器拒绝了请求")
+        case let .badStatus(code): return String(localized: "音频服务器拒绝了请求（HTTP \(code)）")
+        case .missingData: return String(localized: "音频服务器没有返回数据")
+        }
+    }
+}
+
+protocol StreamTaskProvider: AnyObject {
+    func dataStream(for request: URLSessionTask) -> NetworkDataStream?
+}
+
+extension URLSessionConfiguration {
+    static var networkingConfiguration: URLSessionConfiguration {
+        let configuration = URLSessionConfiguration.default
+        configuration.networkServiceType = .avStreaming
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.urlCache = nil
+        configuration.httpCookieStorage = nil
+        configuration.shouldUseExtendedBackgroundIdleMode = true
+        return configuration
+    }
+}
+
+final class NetworkingClient {
+    let session: URLSession
+    weak var delegate: NetworkSessionDelegate?
+    let networkQueue: DispatchQueue
+    private let httpDataSink: ((HTTPAudioDataChunk) -> Void)?
+
+    var tasksLock = UnfairLock()
+    var tasks = BiMap<URLSessionTask, NetworkDataStream>()
+
+    init(configuration: URLSessionConfiguration = .networkingConfiguration,
+         delegate: NetworkSessionDelegate = NetworkSessionDelegate(),
+         networkQueue: DispatchQueue = DispatchQueue(label: "audio.streaming.session.network.queue"),
+         httpDataSink: ((HTTPAudioDataChunk) -> Void)? = nil)
+    {
+        self.httpDataSink = httpDataSink
+        delegate.httpDataSink = httpDataSink
+        let delegateQueue = operationQueue(underlyingQueue: networkQueue)
+        let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: delegateQueue)
+        self.session = session
+        self.delegate = delegate
+        self.networkQueue = networkQueue
+        delegate.taskProvider = self
+    }
+
+    deinit {
+        session.finishTasksAndInvalidate()
+    }
+
+    /// Creates a data stream for the given `URLRequest`
+    /// - parameter request: A `URLRequest` to be used for the data stream
+    func stream(request: URLRequest) -> NetworkDataStream {
+        let stream = NetworkDataStream(id: UUID(), underlyingQueue: networkQueue)
+        setupRequest(stream, request: request)
+        return stream
+    }
+
+    func remove(task: NetworkDataStream) {
+        tasksLock.withLock {
+            if !tasks.isEmpty {
+                tasks[task] = nil
+            }
+        }
+    }
+
+    @discardableResult
+    func task(request: URLRequest, completion: @escaping (Result<Data, Error>) -> Void) -> URLSessionDataTask {
+        let sink = httpDataSink
+        let task = session.dataTask(with: request) { data, response, error in
+            if let error {
+                completion(Result<Data, Error>.failure(error))
+                return
+            }
+            if let data {
+                if let sink, let http = response as? HTTPURLResponse,
+                   var range = HTTPAudioDataRange(response: http), let chunk = range.consume(data) {
+                    sink(chunk)
+                }
+                completion(Result<Data, Error>.success(data))
+            }
+        }
+        task.resume()
+        return task
+    }
+
+    // MARK: Private
+
+    /// Schedules the given `NetworkDataStream` to be performed immediately
+    /// - parameter stream: The `NetworkDataStream` object to be performed
+    /// - parameter request: The `URLRequest` for the `stream`
+    private func setupRequest(_ stream: NetworkDataStream, request: URLRequest) {
+        tasksLock.lock(); defer { tasksLock.unlock() }
+        guard !stream.isCancelled else { return }
+        let task = stream.task(for: request, using: session)
+        tasks[stream] = task
+    }
+}
+
+// MARK: StreamTaskProvider conformance
+
+extension NetworkingClient: StreamTaskProvider {
+    func dataStream(for request: URLSessionTask) -> NetworkDataStream? {
+        tasksLock.withLock {
+            tasks[request] ?? nil
+        }
+    }
+
+    func sessionTask(for stream: NetworkDataStream) -> URLSessionTask? {
+        tasksLock.withLock {
+            tasks[stream] ?? nil
+        }
+    }
+}
+
+// MARK: Helper
+
+private func operationQueue(underlyingQueue: DispatchQueue) -> OperationQueue {
+    let delegateQueue = OperationQueue()
+    delegateQueue.qualityOfService = .default
+    delegateQueue.maxConcurrentOperationCount = 1
+    delegateQueue.underlyingQueue = underlyingQueue
+    delegateQueue.name = "com.decimal.session.delegate.queue"
+    return delegateQueue
+}

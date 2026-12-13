@@ -1,0 +1,165 @@
+import Foundation
+
+@MainActor
+final class StorageSpaceModel: ObservableObject {
+    @Published private(set) var snapshot: StorageUsageSnapshot?
+    @Published private(set) var isLoading = false
+    @Published private(set) var isClearing = false
+    @Published private(set) var clearingCategory: StorageCategory?
+    @Published private(set) var message: String?
+    private let reader: StorageUsageReader
+    private let audio: OfflineStore
+    private let images: ImageCache
+
+    init(reader: StorageUsageReader? = nil, audio: OfflineStore = .shared, images: ImageCache = .shared) {
+        self.audio = audio
+        self.images = images
+        let musicCaches = Self.musicCacheDirectories
+        self.reader = reader ?? StorageUsageReader(
+            roots: CodaPaths.storageRoots + [images.directory, Bundle.main.bundleURL] + musicCaches,
+            imageDirectory: images.directory, musicCacheDirectories: musicCaches,
+            downloadDirectory: audio.directory.appendingPathComponent("downloads"),
+            volumeURL: CodaPaths.applicationSupport, appDataLocations: Self.appDataLocations)
+    }
+
+    /// The song cache the player on this platform actually writes to.
+    static var musicCacheDirectories: [URL] {
+        // Decrypted Qishui songs are played from the temporary folder.
+        [AudioCache.shared.directory, ContentDecryption.qishuiDirectory]
+    }
+
+    /// Where each kind of app data lives. Paths not listed count as `.other`.
+    static var appDataLocations: [AppDataLocation] {
+        let support = CodaPaths.applicationSupport
+        let network = CodaPaths.networkCache
+        func at(_ kind: AppDataKind, _ base: URL, _ names: String...) -> [AppDataLocation] {
+            names.map { AppDataLocation(kind: kind, url: base.appendingPathComponent($0)) }
+        }
+        #if os(iOS)
+        let temporary = [AppDataLocation(kind: .temporary, url: FileManager.default.temporaryDirectory)]
+        #else
+        let temporary: [AppDataLocation] = []
+        #endif
+        return temporary
+            + at(.library, support, "playlists", "platform-catalog.json")
+            + at(.networkCache, network, "Cache.db", "Cache.db-shm", "Cache.db-wal", "fsCachedData")
+            + at(.analysis, support, "Analysis")
+            + at(.models, support, "Models")
+            + at(.diagnostics, support, "Diagnostics", "seamtraces", "taps", "automix-feedback.jsonl")
+            + at(.offlineIndex, support, "Offline")
+            + at(.account, support, "cookies.json", "account-snapshot.json", "device-id")
+            + [AppDataLocation(kind: .application, url: Bundle.main.bundleURL)]
+    }
+
+    @Published private(set) var clearingAppData: AppDataKind?
+
+    /// Files written this recently may belong to a song that is playing or a
+    /// download in flight, so clearing leaves them for the next time.
+    static let inUseWindow: TimeInterval = 10 * 60
+
+    func clear(_ item: StorageItem) async {
+        switch item {
+        case .cache(let category): await clear(category)
+        case .appData(let kind): await clear(kind)
+        }
+    }
+
+    /// Deletes one rebuildable kind of app data. Folders are emptied rather
+    /// than removed, so stores that created them at launch keep writing.
+    func clear(_ kind: AppDataKind) async {
+        guard kind.isDeletable, !isClearing, !isLoading else { return }
+        isClearing = true
+        clearingAppData = kind
+        message = nil
+        defer { isClearing = false; clearingAppData = nil }
+        if kind == .networkCache { URLCache.shared.removeAllCachedResponses() }
+        let urls = Self.appDataLocations.filter { $0.kind == kind }.map(\.url)
+        let keepAfter: Date? = kind == .temporary ? Date().addingTimeInterval(-Self.inUseWindow) : nil
+        let failed = await Task.detached(priority: .userInitiated) {
+            Self.remove(urls, keepingModifiedAfter: keepAfter, sparing: kind == .temporary ? [ContentDecryption.qishuiDirectory] : [])
+        }.value
+        message = failed ? String(localized: "部分数据未能删除") : String(localized: "已删除\(kind.title)")
+        RunLog.write(failed ? .warning : .info, .storage, failed ? "删除\(kind.title)：部分数据未能删除" : "已删除\(kind.title)")
+        await reload(clearMessage: false)
+    }
+
+    /// Empties folders and removes files. With a cutoff, recently written
+    /// files are kept, and folders are entered rather than removed whole.
+    nonisolated static func remove(_ urls: [URL], keepingModifiedAfter cutoff: Date? = nil, sparing: [URL] = []) -> Bool {
+        let manager = FileManager.default
+        let spared = Set(sparing.map(\.standardizedFileURL.path))
+        var failed = false
+        func delete(_ target: URL) {
+            do { try manager.removeItem(at: target) } catch {
+                if (error as NSError).code != NSFileNoSuchFileError { failed = true }
+            }
+        }
+        func empty(_ directory: URL) {
+            let keys: [URLResourceKey] = [.isDirectoryKey, .isSymbolicLinkKey, .contentModificationDateKey]
+            for child in (try? manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: keys)) ?? [] {
+                guard !spared.contains(child.standardizedFileURL.path) else { continue }
+                let info = try? child.resourceValues(forKeys: Set(keys))
+                guard let cutoff else { delete(child); continue }
+                if info?.isDirectory == true, info?.isSymbolicLink != true {
+                    empty(child)
+                    if (try? manager.contentsOfDirectory(atPath: child.path))?.isEmpty == true { try? manager.removeItem(at: child) }
+                } else if (info?.contentModificationDate ?? .distantFuture) < cutoff {
+                    delete(child)
+                }
+            }
+        }
+        for url in urls {
+            var isDirectory: ObjCBool = false
+            guard manager.fileExists(atPath: url.path, isDirectory: &isDirectory) else { continue }
+            if isDirectory.boolValue { empty(url) } else { delete(url) }
+        }
+        return failed
+    }
+
+    func reload(clearMessage: Bool = true) async {
+        guard !isLoading else { return }
+        if clearMessage { message = nil }
+        isLoading = true
+        defer { isLoading = false }
+        do {
+            let files = try await audio.storageFiles()
+            snapshot = await reader.read(audioFiles: files)
+        } catch {
+            // Image usage remains useful when the audio index cannot be read.
+            var result = await reader.read(audioFiles: [])
+            result.partial = true
+            result.unavailableCategories = [.musicCache, .downloads, .appData]
+            snapshot = result
+            message = String(localized: "部分存储信息不可用")
+        }
+    }
+
+    func clear(_ category: StorageCategory) async {
+        guard !isClearing, !isLoading else { return }
+        isClearing = true
+        clearingCategory = category
+        message = nil
+        defer { isClearing = false; clearingCategory = nil }
+        do {
+            switch category {
+            case .imageCache:
+                try await images.clear()
+                message = String(localized: "图片缓存已清除")
+            case .musicCache:
+                try await AudioCache.shared.clear()
+                let cutoff = Date().addingTimeInterval(-Self.inUseWindow)
+                _ = await Task.detached(priority: .userInitiated) {
+                    Self.remove([ContentDecryption.qishuiDirectory], keepingModifiedAfter: cutoff)
+                }.value
+                await DownloadManager.shared.refreshCachedTracks()
+                message = String(localized: "歌曲缓存已清除")
+            default: return
+            }
+            RunLog.info(.storage, message ?? "已清除缓存")
+        } catch {
+            message = String(localized: "缓存清除失败")
+            RunLog.error(.storage, "清除缓存失败：\(RunLog.describe(error))")
+        }
+        await reload(clearMessage: false)
+    }
+}

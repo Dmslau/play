@@ -1,0 +1,59 @@
+{
+  "coda": 1,
+  "id": "sample-previews",
+  "name": {
+    "zh-Hans": "示例插件：试听搜索",
+    "en": "Sample: preview search"
+  },
+  "version": "1.0.0",
+  "author": "Coda PluginSDK sample",
+  "description": {
+    "zh-Hans": "演示插件格式：用公开的 iTunes Search API 搜索歌曲、专辑与歌手，播放 30 秒试听，并提供一个排行榜。仅供插件作者参考与宿主自测。",
+    "en": "Demonstrates the plugin format with the public iTunes Search API: search, 30-second previews and one chart."
+  },
+  "main": "index.js",
+  "host": ">=0.1.0",
+  "locales": "locales",
+  "permissions": [
+    "net",
+    "storage"
+  ],
+  "hosts": [
+    "itunes.apple.com",
+    "rss.applemarketingtools.com"
+  ],
+  "sources": [
+    {
+      "id": "sample-previews",
+      "name": {
+        "zh-Hans": "试听示例",
+        "en": "Preview sample"
+      },
+      "shortName": {
+        "zh-Hans": "试听",
+        "en": "Preview"
+      },
+      "mark": {
+        "glyph": "试",
+        "palette": [
+          "#5E5CE6",
+          "#7D7AFF",
+          "#3634A3",
+          "#A5A3FF"
+        ]
+      },
+      "requires": [
+        "search@1",
+        "songs@1",
+        "playback.audio@1",
+        "lyrics@1",
+        "catalog@1",
+        "coda.charts@1"
+      ],
+      "enableNotice": {
+        "zh-Hans": "只能播放 30 秒试听片段。",
+        "en": "Plays 30-second previews only."
+      }
+    }
+  ]
+}

@@ -1,0 +1,74 @@
+[
+  {
+    "metadataOutputVersion" : "3.0",
+    "shortDescription" : "BeatNet generic beat\/downbeat activation model for 32-second windows.",
+    "outputSchema" : [
+      {
+        "hasShapeFlexibility" : "0",
+        "isOptional" : "0",
+        "dataType" : "Float16",
+        "formattedType" : "MultiArray (Float16 1 × 1600 × 2)",
+        "shortDescription" : "1 x 1600 x 2 probabilities ordered as beat and downbeat.",
+        "shape" : "[1, 1600, 2]",
+        "name" : "activations",
+        "type" : "MultiArray"
+      }
+    ],
+    "storagePrecision" : "Float16",
+    "modelParameters" : [
+
+    ],
+    "author" : "Mojtaba Heydari; Core ML conversion by MeloX",
+    "specificationVersion" : 9,
+    "license" : "CC BY 4.0",
+    "mlProgramOperationTypeHistogram" : {
+      "Ios18.conv" : 1,
+      "Ios18.relu" : 1,
+      "Ios18.lstm" : 2,
+      "Ios18.linear" : 2,
+      "Ios18.softmax" : 1,
+      "Ios18.sliceByIndex" : 1,
+      "Ios18.transpose" : 2,
+      "Ios18.expandDims" : 1,
+      "Ios18.cast" : 1,
+      "Ios18.reshape" : 3,
+      "Ios18.maxPool" : 1
+    },
+    "computePrecision" : "Mixed (Float16, Int32)",
+    "stateSchema" : [
+
+    ],
+    "isUpdatable" : "0",
+    "availability" : {
+      "macOS" : "15.0",
+      "tvOS" : "18.0",
+      "visionOS" : "2.0",
+      "watchOS" : "11.0",
+      "iOS" : "18.0",
+      "macCatalyst" : "18.0"
+    },
+    "modelType" : {
+      "name" : "MLModelType_mlProgram"
+    },
+    "inputSchema" : [
+      {
+        "hasShapeFlexibility" : "0",
+        "isOptional" : "0",
+        "dataType" : "Float32",
+        "formattedType" : "MultiArray (Float32 1 × 1600 × 272)",
+        "shortDescription" : "1 x 1600 x 272 log-filtered spectrogram and positive-difference features.",
+        "shape" : "[1, 1600, 272]",
+        "name" : "features",
+        "type" : "MultiArray"
+      }
+    ],
+    "userDefinedMetadata" : {
+      "com.github.apple.coremltools.conversion_date" : "2026-07-27",
+      "com.github.apple.coremltools.source" : "torch==2.8.0",
+      "com.github.apple.coremltools.version" : "9.0",
+      "com.github.apple.coremltools.source_dialect" : "TorchScript"
+    },
+    "generatedClassName" : "BeatNetBDA",
+    "method" : "predict"
+  }
+]

@@ -1,0 +1,833 @@
+/* Coda — English localization. Keys are the Simplified Chinese source strings. */
+
+/* Sidebar & navigation */
+"推荐" = "Home";
+"精选" = "Explore";
+"探索" = "Explore";
+"漫游" = "Radio";
+"我的" = "Library";
+"音乐库" = "Library";
+"我喜欢的音乐" = "Liked Songs";
+"每日推荐" = "Daily Recs";
+"最近播放" = "Recently Played";
+"我的收藏" = "Collections";
+"音乐云盘" = "Cloud Disk";
+"创建的歌单" = "Created Playlists";
+"收藏的歌单" = "Saved Playlists";
+"黑胶 VIP" = "VIP";
+"退出登录" = "Sign Out";
+"登录网易云音乐" = "Sign in to NetEase Cloud Music";
+"登录音乐平台" = "Sign In to a Music Service";
+"添加音乐平台账号" = "Add a Music Account";
+"登录" = "Sign In";
+
+/* Playback menu & player bar */
+"播放" = "Play";
+"暂停" = "Pause";
+"下一首" = "Next";
+"上一首" = "Previous";
+"随机播放" = "Shuffle";
+"AutoMix 顺序" = "AutoMix Order";
+"列表顺序" = "List Order";
+"播放顺序" = "Play Order";
+"循环模式" = "Repeat Mode";
+"喜欢" = "Like";
+"取消喜欢" = "Unlike";
+"歌词" = "Lyrics";
+"播放队列" = "Queue";
+"检查更新…" = "Check for Updates…";
+"打开播放页" = "Open Now Playing";
+"私人漫游中" = "Personal FM";
+"来自 %@" = "From %@";
+"音量" = "Volume";
+"未在播放" = "Not Playing";
+"正在播放" = "Now Playing";
+"即将播放" = "Up Next";
+"播放队列是空的" = "The queue is empty";
+"播放一些音乐吧" = "Play some music";
+"%lld 首" = "%lld songs";
+"睡眠定时" = "Sleep Timer";
+"睡眠定时（剩余 %@）" = "Sleep Timer (%@ remaining)";
+"睡眠定时（本曲结束）" = "Sleep Timer (End of Song)";
+"当前歌曲结束时停止" = "Stop at End of Current Song";
+"将在当前歌曲结束时停止" = "Stops at the end of the current song";
+"剩余 %@" = "%@ remaining";
+"取消睡眠定时" = "Cancel Sleep Timer";
+
+/* Home */
+"推荐歌单" = "Recommended Playlists";
+"热门歌单" = "Popular Playlists";
+"最新" = "Newest";
+"热藏" = "Most Collected";
+"飙升" = "Rising";
+"雷达歌单" = "Radar Playlists";
+"排行榜" = "Charts";
+"新碟上架" = "New Albums";
+"推荐歌手" = "Recommended Artists";
+"根据你的口味生成" = "Generated from your taste";
+"私人漫游" = "Personal FM";
+"从喜欢的歌开始漫游" = "Roam from songs you love";
+"心动模式" = "Heartbeat Mode";
+"你的红心歌曲和相似推荐" = "Your liked songs and similar picks";
+"解锁每日推荐、私人漫游与心动模式" = "Unlock daily recs, Personal FM and Heartbeat Mode";
+"网络连接失败" = "Network connection failed";
+"先收藏一些喜欢的歌曲吧" = "Like some songs first";
+"心动模式暂时不可用" = "Heartbeat Mode is unavailable right now";
+"已开启心动模式" = "Heartbeat Mode enabled";
+
+/* Explore categories */
+"全部" = "All";
+"精品歌单" = "Curated";
+"官方" = "Official";
+"自定义" = "Custom";
+"华语" = "Chinese";
+"流行" = "Pop";
+"摇滚" = "Rock";
+"民谣" = "Folk";
+"电子" = "Electronic";
+"轻音乐" = "Easy Listening";
+"说唱" = "Hip-Hop";
+"爵士" = "Jazz";
+"古典" = "Classical";
+"影视原声" = "Soundtracks";
+"古风" = "Chinese Style";
+"怀旧" = "Nostalgia";
+"治愈" = "Healing";
+"放松" = "Chill";
+"伤感" = "Sad";
+"快乐" = "Happy";
+"学习" = "Study";
+"工作" = "Work";
+"运动" = "Workout";
+"驾车" = "Driving";
+"夜晚" = "Night";
+
+/* Track list & context menu */
+"下一首播放" = "Play Next";
+"加入歌单…" = "Add to Playlist…";
+"更多操作" = "More Actions";
+"从「我喜欢」中移除" = "Remove from Liked Songs";
+"添加到「我喜欢」" = "Add to Liked Songs";
+"收藏到歌单…" = "Add to Playlist…";
+"收藏到歌单" = "Add to Playlist";
+"从歌单中删除" = "Remove from Playlist";
+"已从歌单中删除" = "Removed from playlist";
+"查看专辑" = "Go to Album";
+"查看歌手：%@" = "Go to Artist: %@";
+"复制链接" = "Copy Link";
+"分享" = "Share";
+"链接已复制" = "Link copied";
+"还没有创建歌单" = "No playlists yet";
+"新建歌单" = "New Playlist";
+"汽水歌单名称须为 1 到 30 个字符" = "Qishui playlist names must be 1 to 30 characters long.";
+"歌单名称" = "Playlist name";
+"创建" = "Create";
+"创建并收藏" = "Create & Add";
+"已收藏到「%@」" = "Added to “%@”";
+"歌单已创建" = "Playlist created";
+"取消" = "Cancel";
+"删除歌单" = "Delete Playlist";
+"取消收藏" = "Remove from Saved";
+
+/* Playlist / album / artist detail */
+"歌单" = "Playlist";
+"专辑" = "Album";
+"歌手" = "Artist";
+"该歌手" = "this artist";
+"%lld 首 · %@ 次播放 · 更新于 %@" = "%lld songs · %@ plays · Updated %@";
+"%lld 首 · %@ · %@" = "%lld songs · %@ · %@";
+"%lld 首歌曲 · %lld 张专辑" = "%lld songs · %lld albums";
+"%lld 首歌曲 · %@ 次播放" = "%lld songs · %@ plays";
+"%lld 首歌曲" = "%lld songs";
+"%lld 首热门歌曲" = "%lld top songs";
+"播放全部" = "Play All";
+"已收藏" = "Saved";
+"收藏" = "Save";
+"搜索歌单内歌曲" = "Search in playlist";
+"已取消收藏" = "Removed from saved";
+"已收藏歌单" = "Playlist saved";
+"已收藏专辑" = "Album saved";
+"热门歌曲" = "Popular Songs";
+"收起" = "Show Less";
+"查看更多" = "Show More";
+"EP 与单曲" = "EPs & Singles";
+"相似歌手" = "Similar Artists";
+"播放热门" = "Play Popular";
+"已关注" = "Following";
+"关注" = "Follow";
+"已关注歌手" = "Following artist";
+"已取消关注" = "Unfollowed";
+"%@的其他专辑" = "More by %@";
+"发行于 %@" = "Released %@";
+
+/* FM */
+"开始漫游" = "Start Roaming";
+"不喜欢，换一首" = "Trash and skip";
+"根据你的口味漫游好音乐" = "Roam great music picked for your taste";
+"登录后开启私人漫游" = "Sign in to start Personal FM";
+"网易云会根据你的听歌口味推荐音乐" = "NetEase recommends music based on your listening taste";
+
+/* Daily recs */
+"暂无每日推荐" = "No daily recommendations yet";
+"多听几首歌培养口味，每天 6:00 更新" = "Listen to more songs to build your taste — refreshes daily at 6:00";
+"根据你的音乐口味 · 每天 6:00 更新" = "Based on your taste · Refreshes daily at 6:00";
+"登录后才能查看每日推荐" = "Sign in to see daily recommendations";
+"减少推荐" = "Recommend less";
+"已减少推荐" = "Recommendation reduced";
+"登录后查看你喜欢的音乐" = "Sign in to see your liked songs";
+
+/* Search */
+"综合" = "Top";
+"单曲" = "Songs";
+"搜索：%@" = "Search: %@";
+"没有找到相关结果" = "No results found";
+"搜索音乐、歌手、专辑" = "Search songs, artists, albums";
+
+/* Collections / recents / cloud */
+"还没有收藏专辑" = "No saved albums yet";
+"还没有关注歌手" = "No followed artists yet";
+"所有时间" = "All Time";
+"最近一周" = "Past Week";
+"暂无播放记录" = "No listening history yet";
+"本地" = "This Device";
+"记录来源" = "History Source";
+"清空播放记录" = "Clear History";
+"清空本地播放记录？" = "Clear this device's listening history?";
+"清空" = "Clear";
+"各音乐平台账号中的播放记录不受影响。" = "Listening history in your music accounts is not affected.";
+"%lld 次" = "%lld plays";
+"云盘还没有歌曲" = "No songs in your cloud disk";
+"在网易云音乐客户端上传的歌曲会出现在这里" = "Songs uploaded from the NetEase Cloud Music client appear here";
+"已使用 %@ GB / %@ GB" = "%@ GB used of %@ GB";
+
+/* Lyrics panel */
+"贡献者：%@" = "Contributor: %@";
+"纯音乐" = "Instrumental";
+"请欣赏" = "Enjoy";
+"纯音乐，请欣赏" = "Instrumental — enjoy";
+"歌词加载中…" = "Loading lyrics…";
+"暂无歌词" = "No lyrics";
+
+/* Login */
+"使用网易云音乐 App 扫码登录" = "Scan with the NetEase Cloud Music app to sign in";
+"二维码已失效" = "QR code expired";
+"刷新" = "Refresh";
+"已扫码" = "Scanned";
+"%@，请在手机上确认" = "%@, confirm on your phone";
+"正在获取二维码…" = "Fetching QR code…";
+"打开网易云音乐 App，扫一扫登录" = "Open the NetEase Cloud Music app and scan to sign in";
+"等待手机确认…" = "Waiting for confirmation…";
+"二维码已失效，请刷新" = "QR code expired — refresh to retry";
+"登录成功！" = "Signed in!";
+"欢迎回来，%@" = "Welcome back, %@";
+
+/* Settings */
+"音质" = "Audio Quality";
+"标准" = "Standard";
+"较高" = "High";
+"极高" = "Very High";
+"无损" = "Lossless";
+"母带" = "Master";
+"全景声" = "Spatial Audio";
+"高清臻音" = "Enhanced";
+"最高" = "Highest";
+/* A platform's own name for a tier, beside the unified name */
+"%@（%@）" = "%1$@ (%2$@)";
+"超清母带" = "Ultra Master";
+"沉浸环绕声" = "Immersive Surround";
+"蝰蛇超清" = "Viper Clear";
+"蝰蛇全景声" = "Viper Atmos";
+"杜比全景声" = "Dolby Atmos";
+"臻品全景声" = "Premium Spatial";
+"无损与 Hi-Res 需要黑胶 VIP，未开通时自动回落到可用音质" = "Lossless and Hi-Res require VIP; falls back automatically otherwise";
+"外观" = "Appearance";
+"主题" = "Theme";
+"跟随系统" = "System";
+"浅色" = "Light";
+"深色" = "Dark";
+"显示歌词翻译" = "Show Lyrics Translation";
+"日文歌词读音" = "Japanese Lyrics Reading";
+"关闭" = "Off";
+"罗马音" = "Romaji";
+"汉字读音" = "Furigana";
+"罗马音在歌词上方另起一行，汉字读音把假名标在汉字正上方；缺少官方罗马音时自动生成读音" = "Romaji goes on its own line above the lyric; furigana sits directly over the kanji. Readings are generated on device when NetEase ships no official romaji";
+"桌面歌词" = "Desktop Lyrics";
+"在屏幕上悬浮显示当前歌词，可拖动调整位置" = "Float the current lyric line on screen; drag to reposition";
+"存储" = "Storage";
+"歌曲缓存" = "Song Cache";
+"图片缓存" = "Image Cache";
+"已占用" = "Used";
+"清理" = "Clear";
+"清除缓存" = "Clear Cache";
+"账号" = "Account";
+"当前账号" = "Signed in as";
+"未登录" = "Not signed in";
+"关于" = "About";
+"网易云音乐第三方客户端 · 数据来自网易云音乐" = "Third-party NetEase Cloud Music client · Data from NetEase Cloud Music";
+"计算中…" = "Calculating…";
+"0 字节" = "Zero bytes";
+"缓存已清除" = "Cache cleared";
+"歌曲缓存已清除" = "Song cache cleared";
+"图片缓存已清除" = "Image cache cleared";
+"不限" = "Unlimited";
+"清除歌曲缓存" = "Clear Song Cache";
+
+/* Errors & toasts */
+"加载失败" = "Failed to Load";
+"重试" = "Retry";
+"网络错误 (%lld)" = "Network error (%lld)";
+"接口错误 (%lld)" = "API error (%lld)";
+"需要登录" = "Sign-in required";
+"数据加载失败，请稍后重试" = "Failed to load data — try again later";
+"操作失败，专辑下架或版权锁定" = "Action failed — the album is delisted or rights-locked";
+"登录后即可收藏歌曲" = "Sign in to like songs";
+"已添加到下一首播放" = "Added to play next";
+"获取私人漫游数据失败" = "Failed to load Personal FM";
+"已经是最后一首了" = "Already the last song";
+"VIP 歌曲，当前为试听片段" = "VIP song — playing a trial clip";
+"酷狗音乐" = "Kugou Music";
+
+/* Track playability */
+"VIP 专属" = "VIP Only";
+"付费专辑" = "Paid Album";
+"无版权" = "Unavailable";
+"已下架" = "Delisted";
+
+/* Durations */
+"%lld 小时 %lld 分钟" = "%lld hr %lld min";
+"%lld 分钟" = "%lld min";
+
+/* Login: SMS + single-device hint */
+"扫码登录" = "QR Code";
+"手机验证码" = "Phone Code";
+"使用手机号 + 短信验证码登录" = "Sign in with your phone number and an SMS code";
+"手机号" = "Phone number";
+"验证码" = "Verification code";
+"获取验证码" = "Send Code";
+"验证码已发送" = "Code sent";
+"登录失败，请重试" = "Sign-in failed — please try again";
+"只有一台设备？截图二维码，到网易云音乐 App 的扫一扫里选择相册识别，然后回到这里即可" = "Only one device? Screenshot the QR code, pick it from your photo library in the NetEase Cloud Music app’s scanner, then come back here";
+
+/* iOS updates */
+"检查更新" = "Check for Updates";
+"已是最新版本" = "You’re up to date";
+"发现新版本 %@" = "Version %@ available";
+"前往下载" = "Download";
+"iOS 无法自动更新：下载新版 IPA 后用侧载工具重新安装即可，登录状态和设置会保留" = "iOS can’t self-update: download the new IPA and reinstall it with your sideloading tool — sign-in and settings are kept";
+
+/* iOS updater (TrollStore) */
+"正在检查更新…" = "Checking for updates…";
+"当前版本 %@" = "Current version %@";
+"将下载并通过 TrollStore 自动安装" = "Will download and auto-install via TrollStore";
+"下载并安装" = "Download & Install";
+"未检测到 TrollStore，将打开发布页手动侧载" = "TrollStore not found — the release page will open for manual sideloading";
+"稍后" = "Later";
+"正在下载 %lld%%" = "Downloading %lld%%";
+"已移交 TrollStore 安装" = "Handed off to TrollStore";
+"请在 TrollStore 中完成安装" = "Finish the install in TrollStore";
+"已下载，请用侧载工具安装" = "Downloaded — install with your sideloading tool";
+"完成" = "Done";
+"检测到 TrollStore：可在应用内下载并自动安装新版本" = "TrollStore detected: new versions download and install in-app";
+"未检测到 TrollStore：检查更新会打开发布页，需用侧载工具重新安装（登录状态与设置保留）" = "No TrollStore: Check for Updates opens the release page; reinstall with your sideloading tool (sign-in and settings are kept)";
+"可能被网易云风控拦截而不可用，推荐使用扫码登录" = "May be blocked by NetEase risk control and unavailable — QR sign-in is recommended";
+
+/* Output device menu (macOS) */
+"系统默认" = "System Default";
+"输出设备：%@" = "Output Device: %@";
+"“%@”已断开，已切换到系统默认输出" = "“%@” disconnected — switched to the system default output";
+"系统默认 · %@" = "System Default · %@";
+"输出设备" = "Output";
+"跟随系统设置" = "Follows System Settings";
+"此 Mac" = "This Mac";
+"外接设备" = "External";
+"虚拟设备" = "Virtual";
+"蓝牙" = "Bluetooth";
+"虚拟" = "Virtual";
+"聚合" = "Aggregate";
+"AirPlay 音箱需先在控制中心或“声音”设置中选择一次，才会出现在这里" = "AirPlay speakers appear here after you’ve picked them once in Control Center or Sound settings";
+"声音设置…" = "Sound Settings…";
+"打开系统设置中的“声音”" = "Opens Sound in System Settings";
+
+/* Dock menu */
+"不循环" = "Off";
+"列表循环" = "Repeat All";
+"单曲循环" = "Repeat One";
+
+/* Keyboard shortcuts (macOS) */
+"返回" = "Back";
+"快捷键" = "Keyboard Shortcuts";
+"播放 / 暂停" = "Play / Pause";
+"增加音量" = "Volume Up";
+"减少音量" = "Volume Down";
+"作用范围" = "Scope";
+"应用内" = "In-App";
+"全局" = "Global";
+"恢复默认" = "Restore Defaults";
+"录制中…" = "Recording…";
+"清除快捷键" = "Clear Shortcut";
+"Delete 清除 · Esc 取消" = "Delete to clear · Esc to cancel";
+"关闭播放页" = "Close Now Playing";
+"此组合无法用作全局快捷键" = "This combination cannot be used as a global shortcut";
+"快捷键不可用，原设置已保留" = "Shortcut unavailable; the previous setting is kept";
+"无法读取快捷键，暂用默认设置" = "Cannot read shortcuts; using defaults for now";
+"全局快捷键未能启用" = "Global shortcuts could not be enabled";
+
+/* AutoMix settings (macOS) */
+"让歌曲丝滑衔接，让听感更流畅" = "Seamless transitions for smoother listening";
+"自动过渡" = "Automatic Transitions";
+"智能顺序" = "Smart Order";
+"按歌曲契合度排序，会增加网络用量。" = "Orders songs for a better match; uses more data.";
+"响度均衡" = "Normalize Loudness";
+
+/* AutoMix stem models (macOS) */
+"人声分离模型" = "Vocal Separation Model";
+"下载" = "Download";
+
+/* Liked playlist search and sorting (iOS) */
+"更多" = "More";
+"在歌单内查找" = "Search in Playlist";
+"排序方式" = "Sort By";
+"添加时间（由新到旧）" = "Date Added (Newest First)";
+"添加时间（由旧到新）" = "Date Added (Oldest First)";
+"歌曲名" = "Song Name";
+"专辑名" = "Album Name";
+"歌手名" = "Artist Name";
+"按歌名、歌手或专辑搜索" = "Search by song, artist, or album";
+"找到 %lld 首匹配歌曲" = "%lld matching songs";
+"清空搜索" = "Clear Search";
+"没有匹配的歌曲" = "No Matching Songs";
+"试试其他歌名、歌手或专辑" = "Try another song, artist, or album";
+"正在加载歌单，搜索结果会继续更新…" = "Loading playlist — search results will keep updating…";
+"歌单未完整加载，搜索结果可能不完整" = "Playlist loading is incomplete; search results may be incomplete";
+
+// Downloads
+"下载任务" = "Download Queue";
+"已下载" = "Downloaded";
+"歌曲" = "Songs";
+"全部暂停" = "Pause All";
+"继续全部" = "Resume All";
+"重试失败任务" = "Retry Failed Downloads";
+"暂无下载任务" = "No downloads";
+"继续下载" = "Resume Download";
+"暂停下载" = "Pause Download";
+"取消下载" = "Cancel Download";
+"移除下载" = "Remove Download";
+"使用当前网络下载" = "Download on This Network";
+"当前正在使用蜂窝网络或个人热点" = "You’re on cellular or a personal hotspot";
+"当前已开启低数据模式" = "Low Data Mode is on";
+"下载 %lld 首歌曲可能消耗较多流量" = "Downloading %lld songs may use a lot of data";
+"下载全部" = "Download All";
+"等待歌单完整加载后下载全部歌曲" = "Download all songs once the complete playlist has loaded.";
+"排队中" = "Queued";
+"获取下载地址" = "Preparing Download";
+"下载中" = "Downloading";
+"等待可用网络" = "Waiting for Network";
+"已暂停" = "Paused";
+"校验中" = "Verifying";
+"下载失败" = "Download Failed";
+"暂不可下载" = "Download Unavailable";
+"已取消" = "Cancelled";
+"无法保存下载任务" = "Unable to save the download.";
+"此歌曲或所选音质暂不可下载" = "This song or quality is not available for download.";
+"存储空间不足，请释放空间后重试" = "Not enough storage. Free up space and retry.";
+"音频校验失败，请重试" = "Audio verification failed. Retry the download.";
+"音源拒绝了下载请求，请重试" = "The source refused the download. Please retry.";
+"%@（错误：%@）" = "%1$@ (error: %2$@)";
+"无法保存音频，请重试" = "Unable to save the audio. Please retry.";
+"歌曲正在使用中，请稍后重试" = "The song is in use. Please try again later.";
+"无法解析音源地址，请检查网络后重试" = "The audio server could not be found. Check your connection and retry.";
+"下载失败，请检查网络或自定义音源后重试" = "Download failed. Check your connection or custom sources and retry.";
+"本地文件缺失，请重新下载" = "The local file is missing. Download it again.";
+"取消未完成任务" = "Cancel Unfinished Downloads";
+"取消未完成的下载？" = "Cancel unfinished downloads?";
+"保留任务" = "Keep Downloads";
+"已完成的下载会保留。" = "Completed downloads will be kept.";
+"已下载 %lld 首" = "Downloaded: %lld";
+"任务：%lld" = "Tasks: %lld";
+"更多下载操作" = "More Download Actions";
+"无法读取下载" = "Unable to Load Downloads";
+"还没有下载歌曲" = "No Downloaded Songs";
+
+// Storage settings
+"存储空间" = "Storage";
+"自动" = "Automatic";
+"自动（%@）" = "Automatic (%@)";
+"清除图片缓存" = "Clear Image Cache";
+"清除后保留已下载歌曲的封面。" = "Downloaded artwork is kept when clearing the cache.";
+"暂存最近播放的歌曲，不含已下载音乐。" = "Keeps recently played songs; excludes downloads.";
+"上限" = "Limit";
+"清除" = "Clear";
+"缓存清除失败" = "Could not clear the cache";
+"设备存储占用" = "Device Storage";
+"已用 %@，共 %@" = "%@ of %@ used";
+"其他已用" = "Other Used";
+"可用" = "Available";
+"正在计算存储空间…" = "Calculating storage…";
+"暂时无法读取设备容量" = "Device capacity is unavailable";
+"Coda 占用" = "Coda Storage";
+"已统计的 Coda 占用" = "Measured Coda Storage";
+"部分存储信息不可用" = "Some storage information is unavailable";
+"应用数据" = "App Data";
+"应用、歌词、离线封面与账号资料。" = "App, lyrics, offline artwork, and account details.";
+"已跳过 %lld 首未下载歌曲" = "Skipped %lld songs that aren’t downloaded";
+"播放下一首离线歌曲" = "Play Next Offline Song";
+"查看已下载" = "View Downloads";
+"暂无离线歌曲" = "No Offline Songs";
+"歌曲暂不可离线播放" = "Song Unavailable Offline";
+"《%@》尚未下载。连接网络后可重试，或播放队列里已下载的歌曲。" = "“%@” isn’t downloaded. Reconnect to try again, or play a downloaded song from the queue.";
+"当前队列没有可离线播放的歌曲。连接网络后可继续，或前往已下载查看其他歌曲。" = "No songs in this queue are available offline. Reconnect to continue, or open Downloads to choose another song.";
+"移除" = "Remove";
+"联网后载入歌曲" = "Connect to load songs";
+"歌单暂无歌曲" = "This playlist is empty";
+"已载入 %lld/%lld 首" = "%lld of %lld songs loaded";
+"此歌曲需要联网播放" = "Connect to play this song";
+"停止下载" = "Stop Download";
+"选择" = "Select";
+"全选" = "Select All";
+"取消全选" = "Deselect All";
+"已选择" = "Selected";
+"未选择" = "Not Selected";
+"已选择 %lld 首" = "%lld songs selected";
+"移除所选的 %lld 首下载？" = "Remove %lld selected downloads?";
+"歌曲仍会保留在歌单中。" = "The songs will remain in your playlists.";
+"部分下载未能移除，请重试" = "Some downloads could not be removed. Please try again.";
+"要移除此下载吗？" = "Do you want to remove the download?";
+"要移除此歌单的所有下载吗？" = "Do you want to remove all downloads from this playlist?";
+"要移除此专辑的所有下载吗？" = "Do you want to remove all downloads from this album?";
+"移除歌单下载" = "Remove Playlist Downloads";
+"移除专辑下载" = "Remove Album Downloads";
+"等待 Wi-Fi" = "Waiting for Wi-Fi";
+"歌单数据不完整，请重试" = "Playlist data is incomplete. Please try again.";
+"无法加载歌单，请重试" = "Unable to load the playlist. Please try again.";
+"无法读取下载记录，请重试" = "Unable to read download records. Please try again.";
+"其他歌单中的相同歌曲也会移除下载。" = "Downloads of the same songs in other playlists will also be removed.";
+
+/* Cross-device sync */
+"同步" = "Sync";
+"杂项" = "Miscellaneous";
+"播放页常亮" = "Keep Screen On in Player";
+"停留在播放页时屏幕不会自动锁定" = "The screen won't auto-lock while the player is open";
+"允许与其他应用同时播放" = "Play Alongside Other Apps";
+"锁屏、控制中心与车载将不显示播放的歌曲" = "The lock screen, Control Center and CarPlay won't show the current song";
+"摇一摇切换横竖屏" = "Shake to Rotate";
+"开启系统竖排方向锁定时也可切换" = "Works even when Portrait Orientation Lock is on";
+"无法切换播放方式，请稍后重试" = "Couldn't change the playback mode. Try again later.";
+"在设备间接续播放和同步设置。开启后请选择 iCloud Drive 中的文件夹，各设备选同一个" = "Continue playback and sync settings across devices. After turning this on, choose a folder in iCloud Drive — the same one on every device.";
+"同步账号" = "Sync Accounts";
+"同步插件" = "Sync Plugins";
+"在一台设备上登录或退出，其他设备会跟着改变。关闭只影响本机：账号保持登录，本机上传的登录信息会从 iCloud 移除" = "Signing in or out on one device changes the others too. Turning this off affects only this device: it stays signed in, and the sign-in details it uploaded are removed from iCloud.";
+"在一台设备上安装、卸载或停用，其他设备会跟着改变。关闭只影响本机：已安装的插件会保留" = "Installing, uninstalling or disabling on one device changes the others too. Turning this off affects only this device: installed plugins stay.";
+"立即上传" = "Upload Now";
+"立即同步" = "Sync Now";
+"已上传到 iCloud" = "Uploaded to iCloud";
+"同步完成" = "Sync complete";
+"同步未完成，请稍后再试" = "Sync did not finish. Try again later.";
+"只能选择一个同步文件夹，请重新选择" = "Choose only one sync folder, then try again.";
+"同步文件夹：%@" = "Sync folder: %@";
+"上次同步：%@" = "Last synced: %@";
+"更换" = "Change";
+"启用同步的插件（%lld）" = "Enable Synced Plugins (%lld)";
+"启用其他设备同步的插件？" = "Enable plugins from your other devices?";
+"你在其他设备上启用过这些插件。以后在其他设备上启用的插件和更新，也会在本机自动启用。插件的权限可在插件页查看。" = "You enabled these plugins on another device. From now on, plugins and updates you enable there are enabled here automatically. Their permissions are listed on the plugins page.";
+"登录同步" = "Sync Sign-in";
+"重新连接" = "Reconnect";
+"设置同步密码" = "Set Sync Password";
+"输入同步密码" = "Enter Sync Password";
+"重设同步密码" = "Reset Sync Password";
+"更改同步密码" = "Change Sync Password";
+"同步密码" = "Sync Password";
+"再次输入" = "Confirm";
+"保存" = "Save";
+"登录信息会用此密码加密。其他设备需输入同一密码才能登录。" = "Sign-in details are encrypted with this password. Other devices need the same password to sign in.";
+"输入在其他设备上设置的同步密码。" = "Enter the sync password you set on another device.";
+"需要输入同步密码" = "Sync password required";
+"同步密码不正确" = "Incorrect sync password";
+"同步密码至少需要 8 个字符" = "The sync password must be at least 8 characters";
+"两次输入的同步密码不一致" = "The sync passwords don't match";
+"接续" = "Continue";
+"同步目录不可用" = "Sync folder unavailable";
+"等待 iCloud 下载" = "Waiting for iCloud download";
+"同步数据损坏" = "Sync data is damaged";
+"同步数据需要更新版本的 Coda" = "Sync data requires a newer version of Coda";
+"接续需要登录同一账号" = "Sign in to the same account to continue playback";
+"iCloud 账号已更改" = "iCloud account changed";
+
+"近期热播" = "Recently Trending";
+
+"分地区热门" = "Regional Hits";
+
+/* Cloud disk upload and deletion */
+"上传" = "Upload";
+"上传音乐" = "Upload Music";
+"正在上传…" = "Uploading…";
+"请选择有效的音频文件" = "Select a valid audio file";
+"无法获取云盘上传服务器" = "Unable to find a cloud upload server";
+"云盘文件传输失败" = "Cloud file transfer failed";
+"从云盘中删除" = "Delete from Cloud Disk";
+"从云盘中删除？" = "Delete from Cloud Disk?";
+"将从云盘中删除「%@」，此操作无法撤销。" = "Remove “%@” from your cloud disk? This cannot be undone.";
+"云盘操作失败" = "Cloud Disk Operation Failed";
+"已上传 %lld 首歌曲" = "Uploaded %lld songs";
+"已从云盘中删除" = "Deleted from cloud disk";
+
+"上传预检查" = "Upload preflight";
+"获取上传凭证" = "Get upload credentials";
+"提交歌曲信息" = "Submit song metadata";
+"发布云盘歌曲" = "Publish cloud song";
+"%@：服务器响应格式不兼容" = "%@: incompatible server response";
+
+/* About */
+"关于 %@" = "About %@";
+"多平台音乐客户端" = "A multi-platform music client";
+"应用信息" = "App Info";
+"版本" = "Version";
+"构建号" = "Build";
+"提交" = "Commit";
+"开发者" = "Developer";
+"链接" = "Links";
+"官网" = "Website";
+"GitHub 仓库" = "GitHub Repository";
+"交流群" = "Community Group";
+"问题反馈" = "Report an Issue";
+"版本发布" = "Releases";
+"开源" = "Open Source";
+"开源许可与致谢" = "Open Source Licenses & Acknowledgements";
+"Coda 是开源的第三方音乐播放器，以 GNU AGPL v3.0 发布，使用并参考了多个开源项目。内容版权归原权利人所有。" = "Coda is an open-source third-party music player released under the GNU AGPL v3.0. It uses and references several open-source projects. All content rights belong to their respective owners.";
+"免责声明" = "Disclaimer";
+"许可证" = "Licenses";
+"LGPL 引用的通用条款" = "General terms referenced by the LGPL";
+"第三方声明" = "Third-Party Notices";
+"完整的引用说明与修改记录" = "Full attributions and modification notes";
+"致谢" = "Acknowledgements";
+"在 GitHub 查看第三方声明" = "View Third-Party Notices on GitHub";
+"感谢以上开源项目及其作者。各项目的许可证以其仓库中的文本为准。" = "Thanks to the projects above and their authors. Each project's license text in its repository is authoritative.";
+"派生来源" = "Upstream";
+"集成或改编的代码与资源" = "Integrated or Adapted Code & Assets";
+"依赖包与运行时下载资源" = "Dependencies & Runtime Downloads";
+"仅参考接口协议（未复制源码）" = "Protocol References Only (No Code Copied)";
+"MIT 类" = "MIT-style";
+"各自条款 / MIT" = "Respective terms / MIT";
+
+/* Storage: app data breakdown */
+"删除" = "Delete";
+"删除%@" = "Delete %@";
+"删除%@？" = "Delete %@?";
+"已删除%@" = "%@ deleted";
+"部分数据未能删除" = "Some data could not be deleted";
+"可删除的项目会在需要时重新获取或生成；账号资料在退出登录后删除，下载索引随已下载歌曲一同删除。" = "Deletable items are fetched or rebuilt when needed. Account details are removed when you sign out, and the download index is removed with downloaded songs.";
+"歌单与曲库快照" = "Playlist & Catalog Snapshots";
+"网络缓存" = "Network Cache";
+"音频分析" = "Audio Analysis";
+"诊断记录" = "Diagnostics";
+"下载索引" = "Download Index";
+"账号资料" = "Account Details";
+"应用本体" = "App";
+"设置与其他" = "Settings & Other";
+"已打开歌单与平台曲库目录的本地副本，用于加快加载和离线浏览。删除后联网时重新获取。" = "Local copies of opened playlists and platform catalogs, for faster loading and offline browsing. Fetched again when online.";
+"系统保存的接口响应。删除后部分页面首次加载会稍慢。" = "Server responses saved by the system. Some pages may load more slowly the first time after deleting.";
+"自动混音为播放过的歌曲计算的节拍与响度分析。删除后在需要时重新分析。" = "Beat and loudness analysis AutoMix computed for played songs. Re-analyzed when needed.";
+"混音中" = "Mixing";
+"自动混音中" = "AutoMix Active";
+"正在过渡到%@，%lld%%" = "Transitioning to %1$@, %2$lld%%";
+"已停用的增强过渡曾下载的模型文件，可放心删除。" = "Model files downloaded for the retired enhanced transitions. Safe to delete.";
+"播放过渡采样、调试记录与登录诊断，仅用于排查问题。" = "Transition captures, debug traces, and sign-in diagnostics, used only for troubleshooting.";
+"已下载歌曲的索引、歌词与封面，删除下载时一并移除。" = "Index, lyrics, and artwork for downloaded songs, removed along with the downloads.";
+"登录凭据、账号信息与设备标识，退出登录后删除。" = "Sign-in credentials, account info, and device identifier, removed when you sign out.";
+"Coda 程序本身，卸载应用后释放。" = "Coda itself, freed when the app is uninstalled.";
+"偏好设置、播放队列与临时文件。" = "Preferences, playback queue, and temporary files.";
+"存储明细" = "Storage Details";
+"歌曲缓存上限" = "Song Cache Limit";
+"临时文件" = "Temporary Files";
+"未完成或中断的网络下载、上传等临时文件，可放心删除。" = "Leftovers from unfinished or interrupted downloads and uploads. Safe to delete.";
+"浏览时加载的封面与图片。删除后保留已下载歌曲的封面。" = "Artwork and images loaded while browsing. Artwork for downloaded songs is kept.";
+"暂存最近播放的歌曲，包括汽水音乐解密后的音频，不含已下载音乐。" = "Recently played songs, including decrypted Qishui audio. Downloads are not included.";
+"偏好设置、播放队列与系统生成的启动快照。" = "Preferences, playback queue, and system launch snapshots.";
+"可删除的项目会在需要时重新获取或生成；最近 10 分钟内写入的歌曲与临时文件会暂时保留。账号资料在退出登录后删除，下载索引随已下载歌曲一同删除。" = "Deletable items are fetched or rebuilt when needed. Songs and temporary files written in the last 10 minutes are kept for now. Account details are removed when you sign out, and the download index is removed with downloaded songs.";
+
+/* Playback failure reasons */
+"仅提供试听片段" = "Only a preview is available";
+"播放器内部错误" = "Internal player error";
+"播放地址已失效（HTTP %lld）" = "The stream address has expired (HTTP %lld)";
+"播放失败：%@" = "Playback failed: %@";
+"查找超时" = "The lookup timed out";
+"没有找到同一首歌" = "The same song was not found";
+"没有返回播放地址" = "No stream address was returned";
+"脚本不支持可匹配的平台" = "The script supports no platform this song can be matched on";
+"返回的不是音频文件" = "The address is not an audio file";
+"返回的播放地址无效" = "The stream address is invalid";
+"酷我音乐" = "Kuwo Music";
+"音频引擎无法启动" = "The audio engine could not start";
+"音频数据无法解析（%@）" = "The audio data could not be parsed (%@)";
+"音频无法播放" = "The audio could not be played";
+"音频服务器拒绝了请求" = "The audio server refused the request";
+"音频服务器拒绝了请求（HTTP %lld）" = "The audio server refused the request (HTTP %lld)";
+"音频服务器没有返回数据" = "The audio server returned no data";
+"音频格式无法识别（%@）" = "Unrecognized audio format (%@)";
+"音频解码失败" = "Audio decoding failed";
+"音频转换失败（%@）" = "Audio conversion failed (%@)";
+"音频输出不可用" = "Audio output is unavailable";
+"音频输出无法启动" = "Audio output could not start";
+"VIP 专属，当前账号没有播放权限" = "VIP only; this account cannot play it";
+"《%@》无法播放" = "“%@” can’t be played";
+"付费专辑，需要购买" = "Paid album; purchase required";
+"当前账号没有播放权限（需会员、购买专辑或无版权）" = "This account cannot play it (membership, purchase or rights required)";
+"当前账号没有播放权限，需要会员" = "This account cannot play it; membership required";
+"找不到服务器（域名解析失败）" = "Server not found (DNS lookup failed)";
+"播放接口响应异常（HTTP %lld）" = "Unexpected response from the playback service (HTTP %lld)";
+"播放接口返回了无法识别的数据" = "The playback service returned unrecognized data";
+"播放请求被拒绝（%lld）" = "The playback request was refused (%lld)";
+"无法连接服务器" = "Could not connect to the server";
+"无版权或已下架" = "No rights, or removed";
+"暂无版权" = "No rights available";
+"服务器响应异常" = "Unexpected server response";
+"服务器证书无效" = "The server certificate is invalid";
+"歌曲缺少文件标识，请重新搜索后播放" = "The song has no file ID; search for it again";
+"没有网络连接" = "No network connection";
+"登录已失效，请重新登录" = "Sign-in has expired; sign in again";
+"登录未被识别，请重新登录后再试" = "Sign-in was not recognized; sign in again";
+"网络连接中断" = "The network connection was lost";
+"请求被取消" = "The request was cancelled";
+"账号触发了平台安全验证，请稍后再试" = "The platform asked for verification; try again later";
+"连接超时" = "The connection timed out";
+"需要登录会员账号" = "Sign in with a member account";
+"需要购买单曲或专辑" = "Purchase of the song or album required";
+"音频节点上没有这首歌的文件" = "The audio servers do not have this song’s file";
+
+/* Custom source latency */
+"检测延迟" = "Check Latency";
+"正在检测延迟…" = "Checking latency…";
+"检测失败" = "Check failed";
+"延迟 %lld 毫秒" = "Latency %lld milliseconds";
+"从请求播放地址到收到音频数据的时间" = "Time from requesting the stream address to receiving audio data";
+"%lld 张专辑" = "%lld albums";
+"%lld 位歌手" = "%lld artists";
+"%lld 首歌" = "%lld songs";
+"封面流" = "Cover Flow";
+"专辑墙" = "Album Wall";
+"收藏的专辑" = "Saved Albums";
+"切换平台" = "Switch Platform";
+"切换平台（切换中…）" = "Switch Platform (Switching…)";
+"%@（暂无此专辑）" = "%@ (Album Unavailable)";
+"%@（暂无此歌手）" = "%@ (Artist Unavailable)";
+"%@没有找到这张专辑" = "This album was not found on %@";
+"%@没有找到这位歌手" = "This artist was not found on %@";
+"全部云盘" = "All Cloud Disks";
+"云盘来源" = "Cloud Source";
+"暂无可用的云盘" = "No Cloud Disk Available";
+"登录网易云音乐、QQ音乐或酷狗音乐后，可在这里查看云盘" = "Sign in to NetEase Cloud Music, QQ Music or Kugou Music to see your cloud disk here";
+"在更多操作中上传，将本地音乐添加到云盘" = "Upload local music to your cloud disk from More Actions";
+"正在上传音乐到%@，请保持应用打开…" = "Uploading music to %@. Keep the app open…";
+
+/* Downloads from custom sources */
+"音源返回的音频格式不支持下载" = "The custom source returned an audio format that can’t be downloaded";
+"音源未提供文件大小" = "The custom source did not report the file size";
+"自定义音源未能提供此歌曲：%@" = "Custom sources couldn’t provide this song: %@";
+"下载说明" = "About Downloads";
+"同意并下载" = "Agree and Download";
+"歌曲版权归权利人所有，下载内容仅供个人学习和欣赏，请勿传播。" = "Songs belong to their rights holders. Downloads are for personal study and enjoyment only; do not redistribute them.";
+
+// Landscape Cover Flow
+"云盘" = "Cloud";
+"最近" = "Recent";
+"暂无歌单" = "No playlists";
+"暂无收藏的专辑" = "No saved albums";
+"暂无歌曲" = "No songs";
+
+/* Download source picker */
+"选择下载音源" = "Choose Download Source";
+"自动选择音源" = "Choose Source Automatically";
+"按指定音质自动选择" = "Automatically, at Quality";
+"按音源列表顺序查找，与直接下载相同。" = "Sources are tried in list order, the same as a direct download.";
+"正在加载音源" = "Loading source";
+"最佳" = "Best";
+"正在查询…" = "Checking…";
+"%.1f 秒" = "%.1f s";
+"实际为%@" = "Actually %@";
+"下载此版本" = "Download this version";
+"重新查询" = "Check Again";
+"下载…" = "Download…";
+"咪咕音乐" = "Migu Music";
+"音源「%@」已被删除" = "The source “%@” was removed.";
+"未在该平台找到这首歌" = "Song not found on this platform";
+"音源加载失败：%@" = "Couldn’t load the source: %@";
+"返回的下载地址无效" = "The source returned an invalid download address";
+
+/* Playback source picker */
+"音源优选" = "Best Source";
+"播放时自动优选" = "Pick Best Source Automatically";
+"切换到最佳音源" = "Switch to Best Source";
+"自动优选" = "Automatic";
+"开启后，每首歌开始播放时比对官方音源与自定义音源，自定义音源能提供更高音质时自动切换；已下载的歌曲不受影响。" = "When on, each song is compared across the official source and your custom sources as it starts, and moves to a custom source that offers higher quality. Downloaded songs are not affected.";
+"正在切换音源…" = "Switching source…";
+"官方音源 · %@" = "Official · %@";
+"官方音源暂无可播放音质" = "No playable quality from the official source";
+"当前：已下载的文件 · %@" = "Now: downloaded file · %@";
+"当前：%@ · %@ · %@" = "Now: %1$@ · %2$@ · %3$@";
+"当前：%@ · %@" = "Now: %1$@ · %2$@";
+"当前：官方音源 · %@" = "Now: official · %@";
+"正在比对官方音源与自定义音源…" = "Comparing the official source with custom sources…";
+"%@ · %@ · %@" = "%1$@ · %2$@ · %3$@";
+"没有可用的音源" = "No source available";
+"该音源暂时无法播放：%@" = "This source can’t play right now: %@";
+"已切换到自定义音源（%@）" = "Switched to a custom source (%@)";
+"已切换到官方音源（%@）" = "Switched to the official source (%@)";
+"未知音质" = "Unknown quality";
+"已找到更高音质，未查询" = "Not checked: a higher tier was found";
+"联网后才能切换音源" = "Connect to the internet to switch sources";
+"请先播放这首歌，再切换音源" = "Play the song first, then switch sources";
+"音源拒绝了下载请求：%@" = "The source refused the download: %@";
+"下载失败：%@" = "Download failed: %@";
+"连接音源超时，请稍后重试" = "The source timed out. Please retry later.";
+"无法连接音源服务器，请稍后重试" = "Couldn’t connect to the source server. Please retry later.";
+"网络连接中断，请重试" = "The network connection was lost. Please retry.";
+"设备未联网，请连接网络后重试" = "You’re offline. Connect to the internet and retry.";
+"当前网络不允许下载，请检查蜂窝数据设置" = "This network doesn’t allow downloads. Check your cellular data settings.";
+"音源返回的地址无效，请更换音源" = "The source returned an invalid address. Try another source.";
+"音源返回了无效数据，请重试或更换音源" = "The source returned invalid data. Retry or try another source.";
+"音源文件已失效，请重试或更换音源" = "The source file is no longer available. Retry or try another source.";
+"音源地址跳转异常，请更换音源" = "The source redirected incorrectly. Try another source.";
+"与音源的安全连接失败，请检查网络或更换音源" = "A secure connection to the source failed. Check your network or try another source.";
+"系统后台下载服务不可用，请保持应用在前台后重试" = "The system background download service is unavailable. Keep the app open and retry.";
+"系统无法保存下载文件，请检查存储空间后重试" = "The system couldn’t save the downloaded file. Check storage and retry.";
+"下载的数据无法解码，请重试" = "The downloaded data couldn’t be decoded. Please retry.";
+"音频文件过大，无法下载" = "The audio file is too large to download.";
+"通话中无法下载，请稍后重试" = "Downloads aren’t available during a call. Please retry later.";
+"无权访问，链接可能已过期，请重试" = "Access denied; the link may have expired. Please retry.";
+"音源文件不存在，请更换音源" = "The file doesn’t exist on the source. Try another source.";
+"请求过于频繁，请稍后重试" = "Too many requests. Please retry later.";
+"音源服务器出错，请稍后重试" = "The source server had an error. Please retry later.";
+"返回的不是音频，请更换音源" = "The source didn’t return audio. Try another source.";
+"无内容" = "No Content";
+"登录 Coda" = "Sign In to Coda";
+"通用" = "General";
+"自定义源管理" = "Custom Sources";
+"插件" = "Plugins";
+"iCloud 同步" = "iCloud Sync";
+"运行日志" = "Run Log";
+"已开启" = "On";
+"已关闭" = "Off";
+"需要处理" = "Needs Attention";
+
+/* 歌词页自动隐藏 / GitHub 音源仓库订阅 */
+"关闭歌词页无操作3s后隐藏UI" = "Disable 3s Auto-Hide on the Lyrics Page";
+"开启后播放控件常显，点击歌词空白也不再切换显示" = "When on, the playback controls stay visible and tapping blank lyrics no longer toggles them";
+"关掉这个开关即恢复默认：停留在歌词页且正在播放时，3 秒无操作自动隐藏播放控件" = "Turn this off to restore the default: while playing on the lyrics page, the controls hide after 3 seconds without interaction";
+"GitHub 音源仓库订阅" = "GitHub Source Repositories";
+"添加 GitHub 仓库" = "Add GitHub Repository";
+"从 GitHub 仓库导入" = "Import from GitHub Repository";
+"从所有已订阅的 GitHub 仓库重新拉取最新脚本" = "Re-download the latest scripts from every subscribed repository";
+"立即更新音源" = "Update Sources Now";
+"正在更新音源…" = "Updating sources…";
+"上次更新" = "Last Updated";
+"上次更新结果" = "Last Result";
+"输入 GitHub 音源仓库链接，更新时会把仓库里全部 .js 音源文件导入" = "Enter a GitHub source repository link; every .js file in it is imported on update";
+"输入音源脚本的下载地址" = "Enter the download address of a source script";
+"这个仓库已经订阅了" = "This repository is already subscribed";
+"已添加 GitHub 音源仓库订阅" = "GitHub source repository subscribed";
+"取消订阅" = "Unsubscribe";
+"输入一个公开的 GitHub 仓库链接进行订阅。订阅后只保存链接，不会立刻导入；点「立即更新音源」时才会把仓库里全部 .js 音源文件拉取并导入，之后每天启动时自动更新一次。" = "Subscribe to a public GitHub repository by link. Subscribing only stores the link; its .js sources are downloaded when you tap Update Sources Now, then refreshed once a day at launch.";
+/* 清空全部音源 */
+"清空所有音源" = "Clear All Sources";
+"清空所有音源？" = "Clear all sources?";
+"将删除全部已导入的第三方音源，此操作不可撤销。" = "This deletes every imported third-party source. It cannot be undone.";
+"将删除全部已导入的第三方音源，此操作不可撤销。已订阅的 GitHub 仓库会在下次更新时重新导入。" = "This deletes every imported third-party source. It cannot be undone. Subscribed GitHub repositories will be imported again on the next update.";

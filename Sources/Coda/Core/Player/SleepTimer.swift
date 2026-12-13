@@ -1,0 +1,79 @@
+import Combine
+import Foundation
+
+@MainActor
+final class SleepTimer: ObservableObject {
+    enum State: Equatable {
+        case inactive
+        case countdown(deadline: Date)
+        case endOfCurrentTrack
+
+        var isActive: Bool {
+            self != .inactive
+        }
+    }
+
+    @Published private(set) var state: State = .inactive {
+        didSet { if state != oldValue { onStateChange?(state) } }
+    }
+
+    var onDeadlineReached: (() -> Void)?
+    /// Every change of `state`. The player uses it to drop a prepared AutoMix
+    /// hand-over the moment "stop after this track" is chosen; a hand-over
+    /// would otherwise carry playback past the end the listener asked for.
+    var onStateChange: ((State) -> Void)?
+
+    private var deadlineTask: Task<Void, Never>?
+    private var generation = 0
+
+    func schedule(afterMinutes minutes: Int) {
+        precondition(minutes > 0, "Sleep timer duration must be positive")
+
+        generation += 1
+        let scheduledGeneration = generation
+        deadlineTask?.cancel()
+
+        let seconds = TimeInterval(minutes * 60)
+        state = .countdown(deadline: Date.now.addingTimeInterval(seconds))
+        deadlineTask = Task { [weak self] in
+            do {
+                try await Task.sleep(for: .seconds(seconds))
+            } catch is CancellationError {
+                return
+            } catch {
+                assertionFailure("Unexpected sleep timer failure: \(error)")
+                return
+            }
+
+            guard let self,
+                  !Task.isCancelled,
+                  self.generation == scheduledGeneration else {
+                return
+            }
+
+            self.deadlineTask = nil
+            self.state = .inactive
+            self.onDeadlineReached?()
+        }
+    }
+
+    func scheduleAtEndOfCurrentTrack() {
+        generation += 1
+        deadlineTask?.cancel()
+        deadlineTask = nil
+        state = .endOfCurrentTrack
+    }
+
+    func cancel() {
+        generation += 1
+        deadlineTask?.cancel()
+        deadlineTask = nil
+        state = .inactive
+    }
+
+    func consumeEndOfCurrentTrack() -> Bool {
+        guard state == .endOfCurrentTrack else { return false }
+        cancel()
+        return true
+    }
+}

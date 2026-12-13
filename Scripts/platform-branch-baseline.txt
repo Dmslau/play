@@ -1,0 +1,4 @@
+platformBranches=67
+neteaseAPIOutsideNetease=0
+requireNetease=10
+platformSpecificPlatformAPICalls=1

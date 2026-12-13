@@ -1,0 +1,802 @@
+import Combine
+import CryptoKit
+import Foundation
+import Security
+import Synchronization
+import Testing
+@testable import CodaCore
+
+private final class CountingSyncDefaults: UserDefaults, @unchecked Sendable {
+    let writeCountsByKey = Mutex<[String: Int]>([:])
+
+    override func set(_ value: Any?, forKey key: String) {
+        super.set(value, forKey: key)
+        writeCountsByKey.withLock { $0[key, default: 0] += 1 }
+    }
+}
+
+@MainActor
+private final class SyncPeriodicClock {
+    let waits = AsyncStream<CheckedContinuation<Void, Never>>.makeStream()
+    private(set) var sleepCount = 0
+
+    // Deliberately wake cancelled waits too, to exercise stale-loop protection.
+    func sleep() async {
+        sleepCount += 1
+        await withCheckedContinuation { waits.continuation.yield($0) }
+    }
+}
+
+/// A synced list without an app behind it.
+@MainActor
+final class FakeList<Value: SyncedItem> {
+    var items: [String: Value] = [:]
+    var outcome = SyncOutcome.applied
+    private(set) var applied: [String] = []
+    private(set) var removed: [String] = []
+    private(set) var rounds = 0
+
+    var source: SyncSource<Value> {
+        SyncSource(items: { self.items },
+                   apply: { id, value, _ in
+                       if self.outcome == .applied { self.items[id] = value; self.applied.append(id) }
+                       return self.outcome
+                   },
+                   remove: { id in
+                       if self.outcome == .applied { self.items[id] = nil; self.removed.append(id) }
+                       return self.outcome
+                   },
+                   finish: { self.rounds += 1 })
+    }
+}
+
+extension SyncedAccount {
+    static func fixture(_ userID: String, token: String = "synthetic-session", provider: MusicProvider = .qq) -> SyncedAccount {
+        SyncedAccount(provider: provider, userID: userID, nickname: "Fixture", avatarURL: nil,
+                      credentials: ["userid": userID, "token": token])
+    }
+}
+
+// Preference tests temporarily edit the shared SettingsManager.
+@Suite("Cross-device sync", .serialized)
+struct SyncTests {
+    @Test @MainActor func preferencesRestoreWithoutEchoAndPersistEditsBeforeCloudFailure() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("coda-preference-commit-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let suite = "coda-preference-commit-defaults-\(UUID())"
+        let defaults = try #require(CountingSyncDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsManager.shared
+        let originalTranslation = settings.showLyricsTranslation
+        let originalAnnotation = settings.lyricsAnnotation
+        defer {
+            settings.showLyricsTranslation = originalTranslation
+            settings.lyricsAnnotation = originalAnnotation
+        }
+        settings.showLyricsTranslation = false
+        settings.lyricsAnnotation = .off
+        let device = UUID()
+        let remote = UUID()
+        let connection = UUID()
+        let repository = SyncRepository()
+        _ = try await repository.connect(to: root, connectionID: connection)
+        let incoming = SyncedPreferences(fields: [
+            SettingsManager.Keys.showTranslation: .init(value: .boolean(true), revision: .init(counter: 100, deviceID: remote)),
+            SettingsManager.Keys.annotation: .init(value: .string(LyricsAnnotation.romaji.rawValue), revision: .init(counter: 101, deviceID: remote))
+        ])
+        try await repository.write(SyncRecord(revision: .init(counter: 102, deviceID: remote), deviceName: "Remote", payload: incoming),
+                                   domain: .preferences, connectionID: connection)
+        let initialPreferencesSync = PreferencesSync(defaults: defaults, settings: settings)
+        let clock = SyncRevisionClock(defaults: defaults, deviceID: device, deviceName: "Local")
+        try await initialPreferencesSync.synchronize(reading: true, repository: repository, connectionID: connection, clock: clock)
+        #expect(settings.showLyricsTranslation && settings.lyricsAnnotation == .romaji)
+        let localPreferencesFile = root.appendingPathComponent("Coda/Devices/\(device.uuidString)/preferences.json")
+        let publishedData = try Data(contentsOf: localPreferencesFile)
+        defaults.writeCountsByKey.withLock { $0.removeAll() }
+        let restoredPreferencesSync = PreferencesSync(defaults: defaults, settings: settings)
+        try restoredPreferencesSync.restore()
+        let nextClock = SyncRevisionClock(defaults: defaults, deviceID: device, deviceName: "Local")
+        try await restoredPreferencesSync.synchronize(reading: true, repository: repository, connectionID: connection, clock: nextClock)
+        #expect(try Data(contentsOf: localPreferencesFile) == publishedData)
+        #expect(defaults.writeCountsByKey.withLock { $0.isEmpty })
+
+        settings.showLyricsTranslation = false
+        settings.lyricsAnnotation = .off
+        try await restoredPreferencesSync.synchronize(reading: false, repository: repository, connectionID: connection, clock: nextClock)
+        #expect(defaults.writeCountsByKey.withLock { $0["sync.preferences"] } == 1)
+        #expect(defaults.writeCountsByKey.withLock { $0["sync.counter"] } == 2)
+        let beforeFailure = try Data(contentsOf: localPreferencesFile)
+        await repository.disconnect(connectionID: connection)
+        settings.showLyricsTranslation = true
+        await #expect(throws: CancellationError.self) {
+            try await restoredPreferencesSync.synchronize(reading: false, repository: repository, connectionID: connection, clock: nextClock)
+        }
+        #expect(try Data(contentsOf: localPreferencesFile) == beforeFailure)
+        // A process restart must recover the edit that could not reach the cloud.
+        let restartedPreferencesSync = PreferencesSync(defaults: defaults, settings: settings)
+        try restartedPreferencesSync.restore()
+        let restartedClock = SyncRevisionClock(defaults: defaults, deviceID: device, deviceName: "Local")
+        _ = try await repository.connect(to: root, connectionID: connection)
+        try await restartedPreferencesSync.synchronize(reading: true, repository: repository, connectionID: connection, clock: restartedClock)
+        let records = try await repository.read(.preferences, as: SyncedPreferences.self, connectionID: connection)
+        let localRecord = try #require(records.first { $0.id == device })
+        #expect(localRecord.payload?.fields[SettingsManager.Keys.showTranslation]?.value == .boolean(true))
+        #expect(localRecord.payload?.fields[SettingsManager.Keys.annotation]?.value == .string(LyricsAnnotation.off.rawValue))
+        await repository.disconnect(connectionID: connection)
+    }
+    @Test @MainActor func networkQualitiesSyncAndLegacyRecordsAreIgnored() throws {
+        let settings = SettingsManager.shared
+        let wifi = settings.wifiPlaybackQuality, cellular = settings.cellularPlaybackQuality
+        let highest = settings.alwaysHighestAudioQuality, quality = settings.audioQuality
+        defer {
+            settings.wifiPlaybackQuality = wifi
+            settings.cellularPlaybackQuality = cellular
+            settings.alwaysHighestAudioQuality = highest
+            settings.audioQuality = quality
+        }
+        let revision = SyncRevision(counter: 501, deviceID: UUID())
+        try settings.applySyncPreferences(SyncedPreferences(fields: [
+            SettingsManager.Keys.wifiQuality: .init(value: .string(PlaybackQualityLevel.highest.rawValue), revision: revision),
+            SettingsManager.Keys.cellularQuality: .init(value: .string(PlaybackQualityLevel.standard.rawValue), revision: revision),
+        ]))
+        #expect(settings.wifiPlaybackQuality == .highest)
+        #expect(settings.cellularPlaybackQuality == .standard)
+        #expect(settings.syncPreferences[SettingsManager.Keys.wifiQuality] == .string("highest"))
+        #expect(settings.syncPreferences[SettingsManager.Keys.highestQuality] == nil)
+        // The device's own network decides the effective tier.
+        settings.updateNetwork(metered: false)
+        #expect(settings.alwaysHighestAudioQuality)
+        var announced: [PlaybackQualityLevel] = []
+        let announcement = settings.networkQualityChanged.sink { announced.append($0) }
+        settings.updateNetwork(metered: true)
+        settings.updateNetwork(metered: true)
+        announcement.cancel()
+        // A move to the other network announces its tier once, for the next song.
+        #expect(announced == [.standard])
+        #expect(!settings.alwaysHighestAudioQuality)
+        #expect(settings.audioQuality == .standard)
+        // A change while on a network becomes that network's slider value.
+        settings.audioQuality = .lossless
+        #expect(settings.cellularPlaybackQuality == .lossless)
+        #expect(settings.wifiPlaybackQuality == .highest)
+        settings.updateNetwork(metered: false)
+        // Older devices sync a single preference; it no longer applies.
+        try settings.applySyncPreferences(SyncedPreferences(fields: [
+            SettingsManager.Keys.highestQuality: .init(value: .boolean(false), revision: revision)
+        ]))
+        #expect(settings.alwaysHighestAudioQuality)
+        #expect(throws: SyncError.self) {
+            try settings.applySyncPreferences(SyncedPreferences(fields: [
+                SettingsManager.Keys.wifiQuality: .init(value: .string("loud"), revision: revision)
+            ]))
+        }
+    }
+
+    @Test @MainActor func retiredAppearancePreferencesCannotOverrideFixedDefaults() throws {
+        let settings = SettingsManager.shared
+        let revision = SyncRevision(counter: 500, deviceID: UUID())
+        try settings.applySyncPreferences(SyncedPreferences(fields: [
+            SettingsManager.Keys.appearance: .init(value: .string("dark"), revision: revision),
+            SettingsManager.Keys.verbatimLyrics: .init(value: .boolean(false), revision: revision),
+            SettingsManager.Keys.mainWindowAmbientBackground: .init(value: .boolean(true), revision: revision)
+        ]))
+        #expect(settings.appearance == .auto)
+        #expect(settings.verbatimLyrics)
+        #expect(!settings.showMainWindowAmbientBackground)
+    }
+
+    @Test(arguments: ["invalid-bookmark", "deleted-folder", "invalid-manifest"])
+    @MainActor func failedRestoreCanReconnectWithoutDiscardingTheOldAuthorization(failure: String) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("coda-restore-error-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let suite = "coda-restore-error-defaults-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let repository = SyncRepository()
+        let connection = UUID()
+        let bookmark = try await repository.connect(to: root, connectionID: connection)
+        await repository.disconnect(connectionID: connection)
+        let folder = root.appendingPathComponent("Coda")
+        var saved = bookmark
+        switch failure {
+        case "invalid-bookmark": saved = Data("invalid bookmark".utf8)
+        case "deleted-folder": try FileManager.default.removeItem(at: folder)
+        default: try Data("invalid JSON".utf8).write(to: folder.appendingPathComponent("repository.json"))
+        }
+        defaults.set(saved, forKey: "sync.directoryBookmark")
+        let service = SyncService(defaults: defaults, deviceIdentity: { UUID() }, playbackContext: { (nil, nil) })
+        await #expect(throws: SyncError.self) { try await service.enable() }
+        #expect(!service.connected && !service.enabled)
+        #expect(defaults.data(forKey: "sync.directoryBookmark") == saved)
+        if failure == "deleted-folder" { #expect(!FileManager.default.fileExists(atPath: folder.path)) }
+        // Explicitly choosing a new location replaces the unusable grant, without
+        // resetting the app or deleting the rejected repository's contents.
+        let replacement = root.appendingPathComponent("Replacement")
+        await service.connect(to: replacement)
+        #expect(service.connected && service.enabled && service.errorMessage == nil)
+        #expect(defaults.data(forKey: "sync.directoryBookmark") != saved)
+        #expect(FileManager.default.fileExists(atPath: replacement.appendingPathComponent("Coda/repository.json").path))
+        await service.disable()
+    }
+
+    @Test(arguments: [false, true])
+    @MainActor func removedRepositoryRevokesOffersAndRequiresExplicitReconnect(replacedWithFile: Bool) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("coda-directory-loss-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let suite = "coda-directory-loss-defaults-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let repository = SyncRepository()
+        let connection = UUID()
+        _ = try await repository.connect(to: root, connectionID: connection)
+        let remote = UUID()
+        let track = try JSONDecoder().decode(Track.self, from: Data("{\"id\":1}".utf8))
+        let session = PlaybackSession(accountID: 42, queue: [track], orderedQueue: [track],
+                                      currentIndex: 0, currentTrack: track, playNext: [], source: .none,
+                                      repeatMode: "off", shuffled: false, automaticOrder: false, isFM: false, progress: 20)
+        try await repository.writePlayback(SyncRecord(revision: .init(counter: 1, deviceID: remote),
+                                                       deviceName: "Fixture", payload: session), connectionID: connection)
+        await repository.disconnect(connectionID: connection)
+        let service = SyncService(defaults: defaults, deviceIdentity: { UUID() }, playbackContext: { (session, 42) })
+        await service.connect(to: root)
+        #expect(service.sessions.count == 1)
+        let bookmark = defaults.data(forKey: "sync.directoryBookmark")
+        let folder = root.appendingPathComponent("Coda")
+        try FileManager.default.removeItem(at: folder)
+        if replacedWithFile { try Data("not a directory".utf8).write(to: folder) }
+        await service.synchronizeNow()
+        #expect(service.enabled && !service.connected)
+        #expect(service.sessions.isEmpty)
+        #expect(service.errorMessage == SyncError.unavailable.localizedDescription)
+        #expect(defaults.data(forKey: "sync.directoryBookmark") == bookmark)
+        #expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("Devices").path))
+        // Further player events must not recreate or overwrite the removed folder.
+        await service.synchronizeNow(refreshing: [])
+        if replacedWithFile { #expect(try Data(contentsOf: folder) == Data("not a directory".utf8)) }
+        else { #expect(!FileManager.default.fileExists(atPath: folder.path)) }
+        await service.connect(to: root.appendingPathComponent("Replacement"))
+        #expect(service.connected && service.errorMessage == nil)
+        await service.disable()
+    }
+
+    @Test(arguments: [Int?(42), Int?(99), nil], [Int?(42), Int?(99), Int?(0), nil])
+    @MainActor func playbackPublicationRequiresMatchingAccountsAndWithdrawsAfterSignOut(
+        sessionAccountID: Int?, accountID: Int?
+    ) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("coda-playback-consent-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let suite = "coda-playback-consent-defaults-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let device = UUID()
+        let track = try JSONDecoder().decode(Track.self, from: Data("{\"id\":1}".utf8))
+        var session = PlaybackSession(accountID: sessionAccountID, queue: [track], orderedQueue: [track],
+                                      currentIndex: 0, currentTrack: track, playNext: [], source: .none,
+                                      repeatMode: "off", shuffled: false, automaticOrder: false, isFM: false, progress: 20)
+        var currentAccount = accountID
+        let service = SyncService(defaults: defaults, deviceIdentity: { device }, playbackContext: { (session, currentAccount) })
+        await service.connect(to: root)
+        #expect(service.connected)
+        let file = root.appendingPathComponent("Coda/Devices/\(device.uuidString)/playback.json")
+        if let accountID, accountID > 0, sessionAccountID == accountID {
+            #expect(FileManager.default.fileExists(atPath: file.path))
+        } else {
+            #expect(!FileManager.default.fileExists(atPath: file.path))
+            #expect(!FileManager.default.fileExists(atPath: file.deletingLastPathComponent().appendingPathComponent("Queues").path))
+        }
+        currentAccount = 42
+        session = PlaybackSession(accountID: 42, queue: [track], orderedQueue: [track],
+                                  currentIndex: 0, currentTrack: track, playNext: [], source: .none,
+                                  repeatMode: "off", shuffled: false, automaticOrder: false, isFM: false, progress: 30)
+        await service.synchronizeNow(refreshing: [])
+        let published = try JSONDecoder().decode(SyncRecord<PlaybackCheckpoint>.self, from: Data(contentsOf: file))
+        #expect(published.payload?.progress == 30)
+        // A stationary player must repair an externally removed pointer too.
+        try FileManager.default.removeItem(at: file)
+        await service.synchronizeNow(refreshing: [.playback], publishing: [.playback])
+        let repaired = try JSONDecoder().decode(SyncRecord<PlaybackCheckpoint>.self, from: Data(contentsOf: file))
+        #expect(repaired.payload?.progress == 30 && repaired.revision > published.revision)
+        // Keep the old queue's account provenance; losing authentication must
+        // withdraw the offer without changing the player's local session.
+        currentAccount = nil
+        await service.synchronizeNow(refreshing: [])
+        let bytes = try Data(contentsOf: file)
+        let withdrawn = try JSONDecoder().decode(SyncRecord<PlaybackCheckpoint>.self, from: bytes)
+        #expect(withdrawn.payload == nil && withdrawn.revision > published.revision)
+        await service.synchronizeNow()
+        #expect(try Data(contentsOf: file) == bytes)
+        await service.disable()
+    }
+
+    @Test @MainActor func reconnectWithdrawsAnOldOfferEvenWhenItsQueueIsMissing() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("coda-withdraw-missing-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let suite = "coda-withdraw-missing-defaults-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let repository = SyncRepository()
+        let connection = UUID()
+        _ = try await repository.connect(to: root, connectionID: connection)
+        let local = UUID()
+        let remote = UUID()
+        let track = try JSONDecoder().decode(Track.self, from: Data("{\"id\":1}".utf8))
+        let session = PlaybackSession(accountID: 42, queue: [track], orderedQueue: [track],
+                                      currentIndex: 0, currentTrack: track, playNext: [], source: .none,
+                                      repeatMode: "off", shuffled: false, automaticOrder: false, isFM: false, progress: 10)
+        for device in [local, remote] {
+            try await repository.writePlayback(SyncRecord(revision: .init(counter: 50, deviceID: device),
+                                                           deviceName: "Fixture", payload: session), connectionID: connection)
+        }
+        let folder = root.appendingPathComponent("Coda/Devices/\(local.uuidString)/Queues")
+        let queue = try #require(FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).first)
+        try FileManager.default.removeItem(at: queue)
+        let remoteFile = root.appendingPathComponent("Coda/Devices/\(remote.uuidString)/playback.json")
+        let remoteBytes = try Data(contentsOf: remoteFile)
+        let service = SyncService(defaults: defaults, deviceIdentity: { local }, playbackContext: { (nil, nil) })
+        await service.connect(to: root)
+        let records = try await repository.read(.playback, as: PlaybackCheckpoint.self, connectionID: connection)
+        let withdrawn = try #require(records.first { $0.id == local })
+        #expect(withdrawn.payload == nil && withdrawn.revision.counter > 50)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
+        #expect(try Data(contentsOf: remoteFile) == remoteBytes)
+        await service.synchronizeNow()
+        #expect(service.errorMessage == nil)
+        await service.disable()
+        await repository.disconnect(connectionID: connection)
+    }
+
+    @Test func deviceIdentityPersistsAcrossConcurrentAndSubsequentLoads() async throws {
+        let keychainService = "coda-sync-identity-test-\(UUID())"
+        defer {
+            let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                      kSecAttrService as String: keychainService,
+                                      kSecAttrAccount as String: "device-id"]
+            SecItemDelete(query as CFDictionary)
+        }
+        async let first = SyncDeviceIdentity.load(service: keychainService)
+        async let concurrent = SyncDeviceIdentity.load(service: keychainService)
+        let (identity, other) = try await (first, concurrent)
+        #expect(identity == other)
+        #expect(try await SyncDeviceIdentity.load(service: keychainService) == identity)
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                  kSecAttrService as String: keychainService,
+                                  kSecAttrAccount as String: "device-id"]
+        #expect(SecItemDelete(query as CFDictionary) == errSecSuccess)
+        // The process keeps its resolved identity without another Keychain read.
+        #expect(try await SyncDeviceIdentity.load(service: keychainService) == identity)
+    }
+
+    @Test @MainActor func reinstallReusesItsDeviceAndExcludesItsOwnPlayback() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("coda-reinstall-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = SyncRepository()
+        let connection = UUID()
+        _ = try await repository.connect(to: root, connectionID: connection)
+        let identity = UUID()
+        let remote = UUID()
+        let track = try JSONDecoder().decode(Track.self, from: Data("{\"id\":1,\"name\":\"Fixture\"}".utf8))
+        let session = PlaybackSession(accountID: 42, queue: [track], orderedQueue: [track],
+                                      currentIndex: 0, currentTrack: track, playNext: [], source: .none,
+                                      repeatMode: "off", shuffled: false, automaticOrder: false, isFM: false, progress: 0)
+        for device in [identity, remote] {
+            try await repository.writePlayback(SyncRecord(revision: .init(counter: 9, deviceID: device),
+                                                           deviceName: "iPhone", payload: session), connectionID: connection)
+        }
+        // A fresh defaults domain models reinstall; names deliberately match.
+        let suite = "coda-reinstall-defaults-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let service = SyncService(defaults: defaults, deviceIdentity: { identity })
+        await service.connect(to: root)
+        #expect(service.connected)
+        #expect(service.sessions.map(\.id) == [remote])
+        let files = try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("Coda/Devices").path)
+        #expect(Set(files) == Set([identity.uuidString, remote.uuidString]))
+        await service.disable()
+        await repository.disconnect(connectionID: connection)
+    }
+
+    @Test @MainActor func inaccessibleDeviceIdentityCannotConnectOrPublish() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("coda-identity-error-\(UUID())")
+        let suite = "coda-identity-error-defaults-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let service = SyncService(defaults: defaults, deviceIdentity: { throw SyncError.unavailable })
+        await service.connect(to: root)
+        #expect(!service.connected)
+        #expect(service.errorMessage != nil)
+        #expect(!FileManager.default.fileExists(atPath: root.path))
+        await #expect(throws: SyncError.self) { try await service.enable() }
+        #expect(!service.connected)
+    }
+
+    @Test @MainActor func disabledSyncDoesNotCapturePreferenceChanges() async throws {
+        let suite = "coda-disabled-sync-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let settings = SettingsManager.shared
+        let original = settings.showLyricsTranslation
+        defer {
+            settings.showLyricsTranslation = original
+            defaults.removePersistentDomain(forName: suite)
+        }
+        let service = SyncService(defaults: defaults)
+        await service.start()
+        settings.showLyricsTranslation.toggle()
+        await service.setForeground(false)
+        try await Task.sleep(for: .milliseconds(750))
+        #expect(defaults.data(forKey: "sync.preferences") == nil)
+        #expect(defaults.object(forKey: "sync.counter") == nil)
+    }
+
+    @Test @MainActor func supersededEnableIsCancelledRatherThanRequestingAuthorization() async throws {
+        let suite = "coda-cancel-enable-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let ready = AsyncStream<Void>.makeStream()
+        let identities = AsyncStream<UUID>.makeStream()
+        let service = SyncService(defaults: defaults, deviceIdentity: {
+            ready.continuation.yield(())
+            for await identity in identities.stream { return identity }
+            throw CancellationError()
+        })
+        let enabling = Task { try await service.enable() }
+        for await _ in ready.stream { break }
+        await service.disable()
+        identities.continuation.yield(UUID())
+        identities.continuation.finish()
+        ready.continuation.finish()
+        await #expect(throws: CancellationError.self) { try await enabling.value }
+        #expect(!service.enabled && !service.connected)
+    }
+
+    @Test(arguments: [SyncRepository.Domain.preferences, .playback])
+    @MainActor func failedDomainDoesNotBlockAccountsOrOtherDomains(domain: SyncRepository.Domain) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("coda-domain-failure-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let suite = "coda-domain-failure-defaults-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let repository = SyncRepository()
+        let connection = UUID()
+        _ = try await repository.connect(to: root, connectionID: connection)
+        let local = UUID()
+        let remote = UUID()
+        let revision = SyncRevision(counter: 30, deviceID: remote)
+        let track = try JSONDecoder().decode(Track.self, from: Data("{\"id\":1}".utf8))
+        let session = PlaybackSession(accountID: 42, queue: [track], orderedQueue: [track],
+                                      currentIndex: 0, currentTrack: track, playNext: [], source: .none,
+                                      repeatMode: "off", shuffled: false, automaticOrder: false, isFM: false, progress: 10)
+        let preferences = SyncedPreferences(fields: ["future-option": .init(value: .boolean(true), revision: revision)])
+        let preferenceRecord = SyncRecord(revision: revision, deviceName: "Remote", payload: preferences)
+        let playbackRecord = SyncRecord(revision: revision, deviceName: "Remote", payload: session)
+        try await repository.write(preferenceRecord, domain: .preferences, connectionID: connection)
+        try await repository.writePlayback(playbackRecord, connectionID: connection)
+        let account = SyncedAccount.fixture("42")
+        try await repository.write(SyncRecord(revision: revision, deviceName: "Remote", payload: SyncedCollection(
+            entries: [account.id: SyncedEntry(value: account, revision: revision)])), domain: .accounts, connectionID: connection)
+        let accounts = FakeList<SyncedAccount>()
+        let brokenFile = root.appendingPathComponent("Coda/Devices/\(remote.uuidString)/\(domain.rawValue).json")
+        try Data("invalid JSON".utf8).write(to: brokenFile, options: .atomic)
+        let service = SyncService(defaults: defaults, accounts: accounts.source, deviceIdentity: { local })
+        await service.connect(to: root)
+        #expect(service.connected)
+        #expect(service.errorMessage != nil)
+        #expect(accounts.items == [account.id: account])
+        if domain == .preferences { #expect(service.sessions.map(\.id) == [remote]) }
+        else {
+            let records = try await repository.read(.preferences, as: SyncedPreferences.self, connectionID: connection)
+            #expect(records.first { $0.id == local }?.payload?.fields["future-option"] != nil)
+        }
+        if domain == .preferences {
+            try await repository.write(preferenceRecord, domain: .preferences, connectionID: connection)
+        } else {
+            try await repository.writePlayback(playbackRecord, connectionID: connection)
+        }
+        // A local-only round still retries a domain whose preceding read failed.
+        await service.synchronizeNow(refreshing: [], publishing: [])
+        #expect(service.errorMessage == nil)
+        #expect(service.sessions.map(\.id) == [remote])
+        await service.disable()
+        await repository.disconnect(connectionID: connection)
+    }
+
+    @Test @MainActor func directedPreferenceSyncSkipsPlaybackAndUnrelatedFiles() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("coda-directed-sync-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let suite = "coda-directed-sync-defaults-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let device = UUID()
+        var playbackReads = 0
+        let service = SyncService(defaults: defaults, deviceIdentity: { device }, playbackContext: {
+            playbackReads += 1
+            return (nil, nil)
+        })
+        await service.connect(to: root)
+        await service.setForeground(false)
+        playbackReads = 0
+        let folder = root.appendingPathComponent("Coda/Devices/\(device.uuidString)")
+        try Data("broken".utf8).write(to: folder.appendingPathComponent("playback.json"), options: .atomic)
+        let saved = defaults.data(forKey: "sync.preferences")
+        var notifications = 0
+        let observer = service.objectWillChange.sink { notifications += 1 }
+        await service.synchronizeNow(refreshing: [.preferences], publishing: [.preferences])
+        #expect(playbackReads == 0)
+        #expect(service.errorMessage == nil)
+        #expect(defaults.data(forKey: "sync.preferences") == saved)
+        #expect(notifications == 0)
+        observer.cancel()
+        await service.disable()
+    }
+
+    @Test @MainActor func overlappingConnectionsKeepOnlyTheLatestDirectory() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("coda-connect-race-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let suite = "coda-connect-race-defaults-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let identities = AsyncStream<CheckedContinuation<UUID, Error>>.makeStream()
+        let service = SyncService(defaults: defaults, deviceIdentity: {
+            try await withCheckedThrowingContinuation { identities.continuation.yield($0) }
+        }, playbackContext: { (nil, nil) })
+        var iterator = identities.stream.makeAsyncIterator()
+        let oldFolder = root.appendingPathComponent("Old")
+        let newFolder = root.appendingPathComponent("New")
+        let firstConnectTask = Task { await service.connect(to: oldFolder) }
+        let oldIdentity = try #require(await iterator.next())
+        let secondConnectTask = Task { await service.connect(to: newFolder) }
+        let newIdentity = try #require(await iterator.next())
+        let device = UUID()
+        newIdentity.resume(returning: device)
+        await secondConnectTask.value
+        oldIdentity.resume(returning: device)
+        await firstConnectTask.value
+        identities.continuation.finish()
+        #expect(service.connected && service.errorMessage == nil)
+        #expect(!FileManager.default.fileExists(atPath: oldFolder.path))
+        #expect(FileManager.default.fileExists(atPath: newFolder.appendingPathComponent("Coda/Devices/\(device.uuidString)/preferences.json").path))
+        await service.disable()
+    }
+
+    @Test @MainActor func overlappingDomainRequestsDrainWithoutPublishingTwice() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("coda-request-drain-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let suite = "coda-request-drain-defaults-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let device = UUID()
+        let track = try JSONDecoder().decode(Track.self, from: Data("{\"id\":1}".utf8))
+        let session = PlaybackSession(accountID: 42, queue: [track], orderedQueue: [track], currentIndex: 0,
+                                      currentTrack: track, playNext: [], source: .none, repeatMode: "off",
+                                      shuffled: false, automaticOrder: false, isFM: false, progress: 20)
+        var playbackReads = 0
+        let service = SyncService(defaults: defaults, deviceIdentity: { device }, playbackContext: {
+            playbackReads += 1
+            return (session, 42)
+        })
+        await service.connect(to: root)
+        await service.setForeground(false)
+        playbackReads = 0
+        async let preferencesSyncTask: Void = service.synchronizeNow(refreshing: [.preferences], publishing: [.preferences])
+        async let playbackSyncTask: Void = service.synchronizeNow(refreshing: [], publishing: [.playback])
+        await preferencesSyncTask
+        await playbackSyncTask
+        #expect(playbackReads == 1)
+        #expect(service.errorMessage == nil)
+        await service.disable()
+    }
+
+    @Test @MainActor func periodicRefreshFollowsActivityAndRejectsOldConnectionWakeups() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("coda-periodic-sync-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let suite = "coda-periodic-sync-defaults-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let clock = SyncPeriodicClock()
+        defer { clock.waits.continuation.finish() }
+        var waits = clock.waits.stream.makeAsyncIterator()
+        var playbackReads = 0
+        let service = SyncService(defaults: defaults, deviceIdentity: { UUID() }, playbackContext: {
+            playbackReads += 1
+            return (nil, nil)
+        }, periodicRefreshSleep: { await clock.sleep() })
+
+        await service.connect(to: root.appendingPathComponent("First"))
+        let firstWait = try #require(await waits.next())
+        for _ in 0..<3 { await service.synchronizeNow() }
+        #expect(clock.sleepCount == 1)
+
+        await service.setForeground(false)
+        firstWait.resume()
+        await service.synchronizeNow()
+        #expect(clock.sleepCount == 1)
+
+        service.updatePeriodicRefreshTask(isPlaying: true)
+        let playbackWait = try #require(await waits.next())
+        service.updatePeriodicRefreshTask(isPlaying: true)
+        #expect(clock.sleepCount == 2)
+        service.updatePeriodicRefreshTask(isPlaying: false)
+        playbackWait.resume()
+
+        await service.setForeground(true)
+        let oldConnectionWait = try #require(await waits.next())
+        await service.disable()
+        await service.connect(to: root.appendingPathComponent("Second"))
+        let currentWait = try #require(await waits.next())
+        oldConnectionWait.resume()
+        await service.synchronizeNow()
+        #expect(clock.sleepCount == 4)
+
+        playbackReads = 0
+        currentWait.resume()
+        let nextWait = try #require(await waits.next())
+        #expect(playbackReads == 1)
+        #expect(clock.sleepCount == 5)
+        #expect(service.connected && service.errorMessage == nil)
+        await service.disable()
+        nextWait.resume()
+    }
+
+    @Test @MainActor func sleepingPeriodicRefreshDoesNotRetainTheService() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("coda-periodic-release-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let suite = "coda-periodic-release-defaults-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let clock = SyncPeriodicClock()
+        defer { clock.waits.continuation.finish() }
+        var waits = clock.waits.stream.makeAsyncIterator()
+        var service: SyncService? = SyncService(defaults: defaults, deviceIdentity: { UUID() },
+                                               playbackContext: { (nil, nil) },
+                                               periodicRefreshSleep: { await clock.sleep() })
+        await service?.connect(to: root)
+        let sleeping = try #require(await waits.next())
+        weak var releasedService = service
+        service = nil
+        #expect(releasedService == nil)
+        sleeping.resume()
+    }
+
+    @Test func concurrentPreferencesMergePerFieldAndConvergeInEitherOrder() throws {
+        let deviceA = UUID()
+        let deviceB = UUID()
+        let a = PreferenceEdit(value: .string("dark"), revision: .init(counter: 3, deviceID: deviceA))
+        let b = PreferenceEdit(value: .string("lossless"), revision: .init(counter: 3, deviceID: deviceB))
+        let left = SyncedPreferences(fields: ["appearance": a])
+        let right = SyncedPreferences(fields: ["quality": b])
+        var forward = left
+        forward.merge(right)
+        var backward = right
+        backward.merge(left)
+        #expect(forward == backward)
+        #expect(forward.fields["appearance"] == a)
+        #expect(forward.fields["quality"] == b)
+        let concurrent = SyncedPreferences(fields: ["appearance": .init(value: .string("light"), revision: b.revision)])
+        forward.merge(concurrent)
+        var reversed = concurrent
+        reversed.merge(backward)
+        #expect(forward == reversed)
+        forward.merge(SyncedPreferences(fields: ["future-setting": b]))
+        #expect(forward.fields["future-setting"] == b)
+    }
+
+    @Test func repeatedSongsPreserveTheirCursorAndPlayNextTrack() throws {
+        let track = try JSONDecoder().decode(Track.self, from: Data("{\"id\":1,\"name\":\"Fixture\",\"dt\":200000}".utf8))
+        let next = try JSONDecoder().decode(Track.self, from: Data("{\"id\":2,\"name\":\"Next\"}".utf8))
+        let session = PlaybackSession(accountID: 42, queue: [track, track], orderedQueue: [track, track],
+                                      currentIndex: 1, currentTrack: next, playNext: [next], source: .playlist(7),
+                                      repeatMode: "all", shuffled: true, automaticOrder: false, isFM: false, progress: 95)
+        try session.validate()
+        let restored = try JSONDecoder().decode(PlaybackSession.self, from: JSONEncoder().encode(session))
+        #expect(restored == session)
+        #expect(restored.currentIndex == 1)
+    }
+
+    @Test func compactPlaybackSnapshotKeepsMetadataVariantsAndQueueOccurrences() throws {
+        let first = try JSONDecoder().decode(Track.self, from: Data("{\"id\":1,\"name\":\"Original\"}".utf8))
+        let variant = try JSONDecoder().decode(Track.self, from: Data("{\"id\":1,\"name\":\"Updated\"}".utf8))
+        let outside = try JSONDecoder().decode(Track.self, from: Data("{\"id\":2,\"name\":\"FM\"}".utf8))
+        let session = PlaybackSession(accountID: 42, queue: [first, first, variant],
+                                      orderedQueue: [variant, first, first], currentIndex: 2,
+                                      currentTrack: outside, playNext: [outside, first, outside], source: .none,
+                                      repeatMode: "off", shuffled: true, automaticOrder: false, isFM: true, progress: 32)
+        let data = try JSONEncoder().encode(session)
+        let object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect((object["tracks"] as? [[String: Any]])?.count == 3)
+        #expect(object["queue"] as? [Int] == [0, 0, 1])
+        #expect(object["orderedQueue"] as? [Int] == [1, 0, 0])
+        #expect(object["currentTrack"] as? Int == 2)
+        #expect(try JSONDecoder().decode(PlaybackSession.self, from: data) == session)
+        let record = SyncRecord(revision: .init(counter: 1, deviceID: UUID()), deviceName: "Fixture", payload: session)
+        let envelope = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(record)) as? [String: Any])
+        #expect(envelope["accountID"] == nil)
+    }
+
+    @Test(arguments: ["queue", "orderedQueue", "currentTrack", "playNext"])
+    func compactPlaybackSnapshotRejectsInvalidReferences(field: String) throws {
+        let track = try JSONDecoder().decode(Track.self, from: Data("{\"id\":1}".utf8))
+        let session = PlaybackSession(accountID: 42, queue: [track], orderedQueue: [track],
+                                      currentIndex: 0, currentTrack: track, playNext: [], source: .none,
+                                      repeatMode: "off", shuffled: false, automaticOrder: false, isFM: false, progress: 0)
+        let encoded = try JSONEncoder().encode(session)
+        for reference in [-1, 1] {
+            var object = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+            object[field] = field == "currentTrack" ? reference : [reference]
+            let invalid = try JSONSerialization.data(withJSONObject: object)
+            #expect(throws: SyncError.self) { try JSONDecoder().decode(PlaybackSession.self, from: invalid) }
+        }
+    }
+
+    @Test func repositoryRetainsIndependentDevicesAndRejectsAnOldConnection() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("coda-sync-\(UUID())", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = SyncRepository()
+        let connection = UUID()
+        _ = try await repository.connect(to: root, connectionID: connection)
+        let first = SyncRecord(revision: .init(counter: 1, deviceID: UUID()), deviceName: "Mac", payload: SyncedPreferences())
+        let second = SyncRecord(revision: .init(counter: 1, deviceID: UUID()), deviceName: "iPhone", payload: SyncedPreferences(fields: ["new-key": .init(value: .boolean(true), revision: first.revision)]))
+        try await repository.write(first, domain: .preferences, connectionID: connection)
+        try await repository.write(second, domain: .preferences, connectionID: connection)
+        let records = try await repository.read(.preferences, as: SyncedPreferences.self, connectionID: connection)
+        #expect(Set(records.map(\.id)) == [first.id, second.id])
+        await repository.disconnect(connectionID: connection)
+        await #expect(throws: CancellationError.self) {
+            try await repository.write(first, domain: .preferences, connectionID: connection)
+        }
+    }
+
+    @Test(arguments: [Int?(42), Int?(99), nil])
+    func handoffRequiresTheSameSignedInAccount(accountID: Int?) throws {
+        let publicTrack = try JSONDecoder().decode(Track.self, from: Data("{\"id\":1,\"name\":\"Public\"}".utf8))
+        let privateTrack = try JSONDecoder().decode(Track.self, from: Data("{\"id\":2,\"name\":\"Private\",\"pc\":{}}".utf8))
+        let publicSession = PlaybackSession(accountID: 42, queue: [publicTrack], orderedQueue: [publicTrack],
+                                            currentIndex: 0, currentTrack: publicTrack, playNext: [], source: .none,
+                                            repeatMode: "off", shuffled: false, automaticOrder: false, isFM: false, progress: 0)
+        let privateSession = PlaybackSession(accountID: 42, queue: [publicTrack], orderedQueue: [publicTrack],
+                                             currentIndex: 0, currentTrack: privateTrack, playNext: [], source: .cloud,
+                                             repeatMode: "off", shuffled: false, automaticOrder: false, isFM: false, progress: 0)
+        for session in [publicSession, privateSession] {
+            if accountID == 42 { try session.validateAccess(accountID: accountID) }
+            else { #expect(throws: SyncError.self) { try session.validateAccess(accountID: accountID) } }
+        }
+        let guestSession = PlaybackSession(accountID: nil, queue: [publicTrack], orderedQueue: [publicTrack],
+                                           currentIndex: 0, currentTrack: publicTrack, playNext: [], source: .none,
+                                           repeatMode: "off", shuffled: false, automaticOrder: false, isFM: false, progress: 0)
+        #expect(throws: SyncError.self) { try guestSession.validateAccess(accountID: nil) }
+    }
+
+    @Test func renamedRepositoryIsReusedAndNewerDataIsNotOverwritten() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("coda-sync-rename-\(UUID())")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = SyncRepository()
+        let firstConnection = UUID()
+        _ = try await repository.connect(to: root, connectionID: firstConnection)
+        let record = SyncRecord(revision: .init(counter: 5, deviceID: UUID()), deviceName: "Mac", payload: SyncedPreferences())
+        try await repository.write(record, domain: .preferences, connectionID: firstConnection)
+        await repository.disconnect(connectionID: firstConnection)
+        let original = root.appendingPathComponent("Coda")
+        let renamed = root.appendingPathComponent("Renamed")
+        try FileManager.default.moveItem(at: original, to: renamed)
+        let connection = UUID()
+        _ = try await repository.connect(to: renamed, connectionID: connection)
+        let records = try await repository.read(.preferences, as: SyncedPreferences.self, connectionID: connection)
+        #expect(records.map(\.id) == [record.id])
+        #expect(!FileManager.default.fileExists(atPath: renamed.appendingPathComponent("Coda").path))
+
+        let file = renamed.appendingPathComponent("Devices").appendingPathComponent(record.id.uuidString)
+            .appendingPathComponent("preferences.json")
+        let encoded = try JSONEncoder().encode(record)
+        var object = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        object["schemaVersion"] = 99
+        object["payload"] = ["future-shape": true]
+        let newer = try JSONSerialization.data(withJSONObject: object)
+        try newer.write(to: file, options: .atomic)
+        await #expect(throws: SyncError.self) {
+            try await repository.read(.preferences, as: SyncedPreferences.self, connectionID: connection)
+        }
+        #expect(try Data(contentsOf: file) == newer)
+        await repository.disconnect(connectionID: connection)
+    }
+}
