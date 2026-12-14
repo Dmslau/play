@@ -218,6 +218,15 @@ private struct GeneralSettingsPage: View {
                     toggle("摇一摇切换横竖屏", detail: "开启系统竖排方向锁定时也可切换", isOn: $settings.shakeToRotate)
                 }
             }
+            if UIDevice.current.userInterfaceIdiom == .phone {
+                Section {
+                    toggle("动态封面", detail: "用歌名、歌手与专辑名在 Apple Music 网页匹配动态封面，在播放页大封面中全屏显示", isOn: $settings.motionCoverEnabled)
+                } header: {
+                    Text("实验性功能")
+                } footer: {
+                    Text("每张专辑的视频约 10 MB，仅下载一次，低数据模式下不下载。匹配不到时显示静态封面。")
+                }
+            }
             Section {
                 toggle("关闭歌词页无操作3s后隐藏UI", detail: "开启后播放控件常显，点击歌词空白也不再切换显示", isOn: $settings.disablesLyricsUIAutoHide)
             } footer: {

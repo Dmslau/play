@@ -212,6 +212,9 @@ open class AudioPlayer {
         audioEngine.stop()
         if let unit = outputUnit {
             unit.stopHardware()
+            // Clearing the provider disables the output bus, which is only
+            // valid once the unit has released its render buffers.
+            unit.deallocateRenderResources()
             unit.outputProvider = nil
         }
         playerContext.audioReadingEntry?.delegate = nil
@@ -224,51 +227,6 @@ open class AudioPlayer {
 
     /// The output unit, or nil while it failed to instantiate.
     private var outputUnit: AUAudioUnit? { player.auAudioUnit as AUAudioUnit? }
-
-    #if os(macOS)
-    /// The CoreAudio device the output unit renders to; nil leaves the unit on
-    /// whatever it opened with (the system default). `startPlayer` reads it
-    /// from the caller's queue as well as `sourceQueue`, hence the lock.
-    private var outputDeviceID: AudioDeviceID? {
-        get { outputDeviceLock.lock(); defer { outputDeviceLock.unlock() }; return storedOutputDeviceID }
-        set { outputDeviceLock.lock(); storedOutputDeviceID = newValue; outputDeviceLock.unlock() }
-    }
-    private var storedOutputDeviceID: AudioDeviceID?
-    private let outputDeviceLock = NSLock()
-
-    /// Routes this player to `deviceID`. A running output is stopped, moved
-    /// and restarted in one pass on `sourceQueue`, the queue that starts it.
-    public func setOutputDevice(_ deviceID: AudioDeviceID?) {
-        sourceQueue.async { [weak self] in
-            guard let self else { return }
-            self.outputDeviceID = deviceID
-            guard let unit = self.outputUnit, let deviceID, unit.deviceID != deviceID else { return }
-            let wasRunning = unit.isRunning
-            if wasRunning { unit.stopHardware() }
-            if unit.renderResourcesAllocated { unit.deallocateRenderResources() }
-            do {
-                try unit.setDeviceID(deviceID)
-            } catch {
-                StreamingLogger.error("setting output device failed: %@", category: .generic, args: error.localizedDescription)
-            }
-            guard wasRunning, self.playerContext.internalState != .stopped else { return }
-            do {
-                try unit.allocateRenderResources()
-                try unit.startHardware()
-            } catch {
-                self.stopEngine(reason: .error)
-                self.raiseUnexpected(error: .audioSystemError(.playerStartError))
-            }
-        }
-    }
-
-    /// Applies a device chosen before the output unit existed or ran.
-    private func applyPendingOutputDevice(on unit: AUAudioUnit) {
-        guard let outputDeviceID, unit.deviceID != outputDeviceID else { return }
-        if unit.renderResourcesAllocated { unit.deallocateRenderResources() }
-        try? unit.setDeviceID(outputDeviceID)
-    }
-    #endif
 
     // MARK: Public
 
@@ -732,9 +690,6 @@ open class AudioPlayer {
         if resetBuffers {
             rendererContext.resetBuffers()
         }
-        #if os(macOS)
-        applyPendingOutputDevice(on: unit)
-        #endif
         do {
             try startEngineIfNeeded()
             try unit.allocateRenderResources()

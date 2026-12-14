@@ -249,14 +249,13 @@ struct IOSMiniPlayerBar: View {
     @ViewBuilder
     private var playerBarSurface: some View {
         if presentation.drawsBackground {
-            // The source goes inside the glass: inside a GlassEffectContainer the
-            // glass is lifted into the container's own views, and a source wrapped
-            // around it leaves no marker for the zoom to find, which then grows the
-            // player out of the middle of the screen.
+            // The zoom source wraps the glass, so the surface travels with the content. Keep
+            // this out of a GlassEffectContainer: that lifts the glass into the container's
+            // own views, and the zoom then flies a bare bar on an opaque white backing.
             content
-                .modifier(MiniPlayerZoomSource(namespace: transitionNamespace))
                 .blocksTouchPassThrough(in: Capsule())
-                .modifier(FloatingGlassSurface(shape: Capsule(), interactive: true))
+                .modifier(FloatingGlassSurface(shape: Capsule(), interactive: true, isZoomSource: transitionNamespace != nil))
+                .modifier(MiniPlayerZoomSource(namespace: transitionNamespace))
         } else {
             content
         }
@@ -477,38 +476,37 @@ struct LandscapeChromeBar: View {
             let effectiveWidth = maxWidth.map { min(proxy.size.width, $0) } ?? proxy.size.width
             let cell = Self.cellWidth(forBarWidth: effectiveWidth, adaptivePlayer: usesAdaptivePlayer)
             ZStack {
-                // Layer 1: Shared Liquid Glass surfaces & touch targets.
-                CompatGlassGroup(spacing: Self.spacing) {
-                    HStack(spacing: Self.spacing) {
-                        LandscapeShortcutCapsule(
-                            items: LandscapeShortcut.leading,
-                            selection: shown,
-                            cellWidth: cell,
-                            engine: leadingEngine,
-                            glassScheme: $leadingGlassScheme,
-                            onSelect: choose
-                        )
-                        if usesAdaptivePlayer {
-                            AdaptiveCapsulePlayerBar(transitionNamespace: transitionNamespace)
-                                .frame(maxWidth: .infinity)
-                        } else {
-                            IOSMiniPlayerBar(presentation: .legacyOverlay, transitionNamespace: transitionNamespace)
-                                .frame(maxWidth: .infinity)
-                        }
-                        LandscapeShortcutCapsule(
-                            items: LandscapeShortcut.trailing,
-                            selection: shown,
-                            cellWidth: cell,
-                            engine: trailingEngine,
-                            glassScheme: $trailingGlassScheme,
-                            onSelect: choose
-                        )
+                // Layer 1: Liquid Glass surfaces & touch targets. Each capsule keeps its own glass:
+                // a shared container would take it from the player, the Now Playing zoom source.
+                HStack(spacing: Self.spacing) {
+                    LandscapeShortcutCapsule(
+                        items: LandscapeShortcut.leading,
+                        selection: shown,
+                        cellWidth: cell,
+                        engine: leadingEngine,
+                        glassScheme: $leadingGlassScheme,
+                        onSelect: choose
+                    )
+                    if usesAdaptivePlayer {
+                        AdaptiveCapsulePlayerBar(transitionNamespace: transitionNamespace)
+                            .frame(maxWidth: .infinity)
+                    } else {
+                        IOSMiniPlayerBar(presentation: .legacyOverlay, transitionNamespace: transitionNamespace)
+                            .frame(maxWidth: .infinity)
                     }
+                    LandscapeShortcutCapsule(
+                        items: LandscapeShortcut.trailing,
+                        selection: shown,
+                        cellWidth: cell,
+                        engine: trailingEngine,
+                        glassScheme: $trailingGlassScheme,
+                        onSelect: choose
+                    )
                 }
 
                 // Layer 2: Unclipped Metal icons & lifted refractive magnifier lenses, placed
-                // strictly outside CompatGlassGroup so OS 26 GlassEffectContainer never blurs
-                // or refracts the MTKView layers beneath its backdrop pass.
+                // strictly outside the glass so OS 26 never blurs or refracts the MTKView
+                // layers beneath its backdrop pass.
                 HStack(spacing: Self.spacing) {
                     LandscapeShortcutMetalOverlay(
                         items: LandscapeShortcut.leading,
@@ -558,8 +556,8 @@ private enum LandscapeShortcutGroup {
 }
 
 /// Glass capsule backdrop + native touch/mouse target for one wide-screen shortcut group.
-/// Kept inside `CompatGlassGroup`; its Metal icons & refractive magnifier lens render in
-/// `LandscapeShortcutMetalOverlay` above the glass group so OS 26 never blurs them.
+/// Its Metal icons & refractive magnifier lens render in `LandscapeShortcutMetalOverlay`
+/// above the glass so OS 26 never blurs them.
 private struct LandscapeShortcutCapsule: View {
     let items: [LandscapeShortcut]
     let selection: LandscapeShortcut?
@@ -635,7 +633,7 @@ private struct GlassSchemeReader: View {
 }
 
 /// Unclipped Metal overlay rendering the capsule's resting pill, crisp icons, and lifted
-/// refractive magnifier lens strictly in front of `CompatGlassGroup`.
+/// refractive magnifier lens strictly in front of the glass.
 private struct LandscapeShortcutMetalOverlay: View {
     let items: [LandscapeShortcut]
     let cellWidth: CGFloat

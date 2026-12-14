@@ -15,6 +15,10 @@ final class PluginInterface: ObservableObject, PluginInterfaceServices {
     static let shared = PluginInterface()
 
     @Published var webSession: PluginWebSession?
+    /// The plugin page shown over the sign-in page.
+    @Published private(set) var page: PluginWebPage?
+    /// Sign-ins in progress, the only places that show a plugin page.
+    private let signIns = NSHashTable<ScriptQRLogin>.weakObjects()
     #if os(iOS)
     private let picker = FilePicker()
     #endif
@@ -26,11 +30,28 @@ final class PluginInterface: ObservableObject, PluginInterfaceServices {
     func openWebSession(_ request: PluginWebSessionRequest, plugin: PluginManifest) async throws -> PluginWebSessionResult {
         // One page at a time; a new request ends the previous one.
         webSession?.finish(.failure(CancellationError()))
-        let session = PluginWebSession(request: request, pluginName: plugin.name.localized)
+        let session = PluginWebSession(request: request, plugin: plugin, isOverSignIn: isSigningIn(plugin))
         webSession = session
         defer { if webSession === session { webSession = nil } }
-        return try await session.run()
+        return try await withTaskCancellationHandler { try await session.run() } onCancel: { Task { @MainActor in session.cancel() } }
     }
+
+    func openPage(_ request: PluginPageRequest, plugin: PluginManifest) -> any PluginPage {
+        PluginWebPage(request: request, plugin: plugin, interface: self)
+    }
+
+    func register(_ login: ScriptQRLogin) { signIns.add(login) }
+
+    private func isSigningIn(_ plugin: PluginManifest) -> Bool { signIns.allObjects.contains { $0.pluginID == plugin.id } }
+
+    func show(_ page: PluginWebPage) -> Bool {
+        guard isSigningIn(page.plugin) else { return false }
+        if self.page !== page { self.page?.dismiss() }
+        self.page = page
+        return true
+    }
+
+    func hide(_ page: PluginWebPage) { if self.page === page { self.page = nil } }
 
     func openExternal(_ url: URL) {
         guard ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return }
@@ -74,26 +95,33 @@ final class PluginInterface: ObservableObject, PluginInterfaceServices {
 /// One plugin sign-in page: an isolated web view whose cookies go back to the
 /// plugin once the page reaches the address or sets the cookie it waits for.
 @MainActor
-final class PluginWebSession: NSObject, ObservableObject, Identifiable, WKNavigationDelegate, WKHTTPCookieStoreObserver {
+final class PluginWebSession: NSObject, ObservableObject, Identifiable, WKNavigationDelegate, WKUIDelegate {
     let id = UUID()
     let request: PluginWebSessionRequest
+    let pluginID: String
     let pluginName: String
+    /// Asked for during the plugin's sign-in: the sign-in page shows it, because
+    /// the main window cannot present anything while that page is open.
+    let isOverSignIn: Bool
     let webView: WKWebView
     @Published private(set) var address = ""
     @Published private(set) var isLoading = false
     private var continuation: CheckedContinuation<PluginWebSessionResult, Error>?
     private var finished = false
+    private var cookieWatch: Task<Void, Never>?
 
-    init(request: PluginWebSessionRequest, pluginName: String) {
+    init(request: PluginWebSessionRequest, plugin: PluginManifest, isOverSignIn: Bool) {
         self.request = request
-        self.pluginName = pluginName
+        pluginID = plugin.id
+        pluginName = plugin.name.localized
+        self.isOverSignIn = isOverSignIn
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         webView = WKWebView(frame: .zero, configuration: configuration)
         super.init()
         webView.customUserAgent = request.userAgent
         webView.navigationDelegate = self
-        configuration.websiteDataStore.httpCookieStore.add(self)
+        webView.uiDelegate = self
     }
 
     var title: String { request.title ?? String(localized: "\(pluginName) 登录") }
@@ -107,8 +135,10 @@ final class PluginWebSession: NSObject, ObservableObject, Identifiable, WKNaviga
             if let made = HTTPCookie(properties: properties) { await store.setCookie(made) }
         }
         return try await withCheckedThrowingContinuation { continuation in
+            guard !finished else { return continuation.resume(throwing: CancellationError()) }
             self.continuation = continuation
             webView.load(URLRequest(url: request.url))
+            watchCookies()
         }
     }
 
@@ -117,15 +147,16 @@ final class PluginWebSession: NSObject, ObservableObject, Identifiable, WKNaviga
     func finish(_ result: Result<PluginWebSessionResult, Error>) {
         guard !finished else { return }
         finished = true
-        webView.configuration.websiteDataStore.httpCookieStore.remove(self)
+        cookieWatch?.cancel()
         webView.stopLoading()
         continuation?.resume(with: result)
         continuation = nil
     }
 
-    private func complete() {
+    /// `address` is where the page was heading when it matched; that load never starts.
+    func complete(at address: String? = nil) {
         guard !finished else { return }
-        let url = webView.url?.absoluteString ?? request.url.absoluteString
+        let url = address ?? webView.url?.absoluteString ?? request.url.absoluteString
         webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { [weak self] cookies in
             let list = cookies.map { cookie in
                 ["name": cookie.name, "value": cookie.value, "domain": cookie.domain, "path": cookie.path]
@@ -140,7 +171,7 @@ final class PluginWebSession: NSObject, ObservableObject, Identifiable, WKNaviga
         let address = navigationAction.request.url?.absoluteString ?? ""
         let reached = await MainActor.run { request.finishURLPrefixes.contains { !$0.isEmpty && address.hasPrefix($0) } }
         if reached {
-            await MainActor.run { complete() }
+            await MainActor.run { complete(at: address) }
             return .cancel
         }
         return .allow
@@ -157,15 +188,33 @@ final class PluginWebSession: NSObject, ObservableObject, Identifiable, WKNaviga
         Task { @MainActor in isLoading = false }
     }
 
-    // MARK: WKHTTPCookieStoreObserver
+    // MARK: WKUIDelegate
 
-    nonisolated func cookiesDidChange(in cookieStore: WKHTTPCookieStore) {
-        cookieStore.getAllCookies { cookies in
-            let names = Set(cookies.filter { !$0.value.isEmpty }.map(\.name))
-            Task { @MainActor [weak self] in
-                guard let self, !self.request.finishCookies.isEmpty,
-                      self.request.finishCookies.contains(where: names.contains) else { return }
-                self.complete()
+    /// Sign-in with another service opens a window; there is only this one.
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction,
+                 windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if action.targetFrame == nil, action.request.url?.scheme == "https" { webView.load(action.request) }
+        return nil
+    }
+
+    // MARK: Cookies
+
+    /// Looks for the cookie that ends the sign-in while the page is open. Not a
+    /// `WKHTTPCookieStoreObserver`: on NetEase's sign-in page WebKit never
+    /// called it although cookies were set, and the page stayed up after the
+    /// user had signed in.
+    private func watchCookies() {
+        guard !request.finishCookies.isEmpty else { return }
+        cookieWatch = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
+                guard let store = self?.webView.configuration.websiteDataStore.httpCookieStore else { return }
+                let cookies = await store.allCookies()
+                guard let self, !self.finished else { return }
+                guard cookies.contains(where: { !$0.value.isEmpty && self.request.finishCookies.contains($0.name) }) else { continue }
+                // The reply's other cookies arrive one by one.
+                try? await Task.sleep(for: .milliseconds(400))
+                return self.complete()
             }
         }
     }
@@ -187,6 +236,7 @@ struct PluginWebSessionView: View {
                 Spacer()
                 if session.isLoading { ProgressView().controlSize(.small) }
                 Button("取消") { session.cancel() }
+                if let finish = session.request.finishButton { Button(finish) { session.complete() }.bold() }
             }
             .padding(Theme.Layout.contentInset)
             PluginWebBrowser(webView: session.webView)
@@ -199,13 +249,13 @@ struct PluginWebSessionView: View {
 }
 
 #if os(macOS)
-private struct PluginWebBrowser: NSViewRepresentable {
+struct PluginWebBrowser: NSViewRepresentable {
     let webView: WKWebView
     func makeNSView(context: Context) -> WKWebView { webView }
     func updateNSView(_ nsView: WKWebView, context: Context) {}
 }
 #else
-private struct PluginWebBrowser: UIViewRepresentable {
+struct PluginWebBrowser: UIViewRepresentable {
     let webView: WKWebView
     func makeUIView(context: Context) -> WKWebView { webView }
     func updateUIView(_ uiView: WKWebView, context: Context) {}
@@ -219,7 +269,8 @@ struct PluginInterfaceHost: ViewModifier {
     func body(content: Content) -> some View {
         content
             .onAppear { interface.install() }
-            .sheet(item: Binding(get: { interface.webSession }, set: { if $0 == nil { interface.webSession?.cancel() } })) { session in
+            .sheet(item: Binding(get: { interface.webSession.flatMap { $0.isOverSignIn ? nil : $0 } },
+                                 set: { if $0 == nil, interface.webSession?.isOverSignIn == false { interface.webSession?.cancel() } })) { session in
                 PluginWebSessionView(session: session)
                     .interactiveDismissDisabled()
             }

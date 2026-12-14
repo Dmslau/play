@@ -12,6 +12,10 @@ struct PluginError: LocalizedError, Equatable, Sendable {
     static func host(_ code: String, _ message: String) -> PluginError { PluginError(code: code, message: message) }
 
     static let timedOut = PluginError(code: "timeout", message: String(localized: "插件没有在限定时间内响应"))
+    /// The page behind `coda.ui.openPage` was closed.
+    static let pageClosed = PluginError(code: "cancelled", message: String(localized: "网页已关闭"))
+    /// The system ended the page's process; `page.load()` starts it over.
+    static let pageLost = PluginError(code: "page-lost", message: String(localized: "网页已被系统中断"))
     static let notRunning = PluginError(code: "not-running", message: String(localized: "插件未运行"))
 
     var errorDescription: String? { message }
@@ -55,6 +59,7 @@ struct PluginSourceRegistration: Equatable, Sendable {
 @MainActor
 protocol PluginInterfaceServices: AnyObject {
     func openWebSession(_ request: PluginWebSessionRequest, plugin: PluginManifest) async throws -> PluginWebSessionResult
+    func openPage(_ request: PluginPageRequest, plugin: PluginManifest) -> any PluginPage
     func openExternal(_ url: URL)
     func toast(_ text: String, plugin: PluginManifest)
     /// A file the user picks, or nil when cancelled.
@@ -71,11 +76,32 @@ struct PluginWebSessionRequest: Sendable {
     var finishURLPrefixes: [String]
     /// Cookies to set before loading (name, value, domain).
     var cookies: [[String: String]]
+    /// The title of a button that finishes it, for pages that end without either.
+    var finishButton: String?
 }
 
 struct PluginWebSessionResult: Sendable {
     var url: String
     var cookies: [[String: String]]
+}
+
+/// `coda.ui.openPage`: a background page on one origin.
+struct PluginPageRequest: Sendable {
+    var url: URL
+    var userAgent: String?
+    /// Other hosts the page's scripts may reach through `codaFetch`.
+    var fetchHosts: Set<String>
+}
+
+@MainActor
+protocol PluginPage: AnyObject, Sendable {
+    func load() async throws
+    func evaluate(_ script: String, arguments: [String: JSONValue]) async throws -> JSONValue
+    func runPackageScript(_ source: String) async throws
+    func cookies() async -> [[String: String]]
+    func show(title: String?) throws
+    func hide()
+    func close()
 }
 
 enum PluginServices {
@@ -113,6 +139,7 @@ final class PluginRuntime: @unchecked Sendable {
     private var nextCall = 1
     private let registrationsLock = OSAllocatedUnfairLock<[String: PluginSourceRegistration]>(initialState: [:])
     private var files: [String: URL] = [:]
+    private var pages: [String: any PluginPage] = [:]
     private var isClosed = false
 
     /// `protocolClasses` replaces the network in tests (recorded responses).
@@ -195,6 +222,9 @@ final class PluginRuntime: @unchecked Sendable {
             context = nil
             for url in files.values { url.stopAccessingSecurityScopedResource() }
             files.removeAll()
+            let open = Array(pages.values)
+            pages.removeAll()
+            if !open.isEmpty { Task { @MainActor in open.forEach { $0.close() } } }
         }
     }
 
@@ -659,7 +689,8 @@ final class PluginRuntime: @unchecked Sendable {
                 let request = PluginWebSessionRequest(
                     url: url, userAgent: options["userAgent"] as? String, title: options["title"] as? String,
                     finishCookies: list(finish["cookie"]), finishURLPrefixes: list(finish["urlPrefix"]),
-                    cookies: (options["cookies"] as? [[String: Any]] ?? []).map { $0.mapValues { "\($0)" } })
+                    cookies: (options["cookies"] as? [[String: Any]] ?? []).map { $0.mapValues { "\($0)" } },
+                    finishButton: finish["button"] as? String)
                 let manifest = manifest
                 Task { @MainActor in
                     guard let services = PluginServices.interface else { settle(.failure(.host("unsupported", "No web view"))); return }
@@ -667,6 +698,53 @@ final class PluginRuntime: @unchecked Sendable {
                         let result = try await services.openWebSession(request, plugin: manifest)
                         settle(.success(["url": result.url, "cookies": result.cookies]))
                     } catch { settle(.failure(.host("cancelled", error.localizedDescription))) }
+                }
+            case "ui.openPage":
+                try requirePermission("ui.web")
+                let options = args.first?.toDictionary() as? [String: Any] ?? [:]
+                guard let address = options["url"] as? String, let url = URL(string: address), url.scheme == "https", let host = url.host else {
+                    throw HostFailure("invalid-argument", "openPage needs an https url")
+                }
+                let fetchHosts = Set((options["fetchHosts"] as? [String] ?? []).map { $0.lowercased() })
+                for host in fetchHosts.union([host]) where !manifest.allows(host: host) {
+                    throw HostFailure("permission-denied", "Host \(host) is not listed in plugin.json hosts")
+                }
+                let request = PluginPageRequest(url: url, userAgent: options["userAgent"] as? String, fetchHosts: fetchHosts)
+                let manifest = manifest
+                Task { @MainActor [weak self] in
+                    guard let services = PluginServices.interface else { settle(.failure(.host("unsupported", "No web view"))); return }
+                    let page = services.openPage(request, plugin: manifest)
+                    do {
+                        try await page.load()
+                        guard let self, let handle = self.register(page) else { page.close(); return }
+                        settle(.success(handle))
+                    } catch {
+                        page.close()
+                        settle(.failure(Self.pluginError(error)))
+                    }
+                }
+            case "page.load", "page.evaluate", "page.runScript", "page.cookies", "page.show", "page.hide", "page.close":
+                guard let handle = args.first?.toString(), let page = pages[handle] else { throw HostFailure("cancelled", "The page is closed") }
+                if name == "page.close" { pages[handle] = nil }
+                let text = args.count > 1 && args[1].isString ? args[1].toString() : nil
+                var arguments: [String: JSONValue] = [:]
+                if name == "page.evaluate", args.count > 2, case .object(let object) = JSONValue(any: args[2].toObject()) { arguments = object }
+                var source = text ?? ""
+                if name == "page.runScript" { source = try packageScript(source) }
+                let (script, values) = (source, arguments)
+                Task { @MainActor in
+                    do {
+                        switch name {
+                        case "page.load": try await page.load()
+                        case "page.evaluate": settle(.success(try await page.evaluate(script, arguments: values).any)); return
+                        case "page.runScript": try await page.runPackageScript(script)
+                        case "page.cookies": settle(.success(await page.cookies())); return
+                        case "page.show": try page.show(title: text)
+                        case "page.hide": page.hide()
+                        default: page.close()
+                        }
+                        settle(.success(NSNull()))
+                    } catch { settle(.failure(Self.pluginError(error))) }
                 }
             case "ui.openExternal":
                 guard let address = args.first?.toString(), let url = URL(string: address),
@@ -683,6 +761,31 @@ final class PluginRuntime: @unchecked Sendable {
         } catch {
             settle(.failure(.host("host", error.localizedDescription)))
         }
+    }
+
+    /// Keeps an opened page for later calls; nil when the plugin has stopped.
+    private func register(_ page: any PluginPage) -> String? {
+        queue.sync {
+            guard !isClosed else { return nil }
+            let handle = UUID().uuidString
+            pages[handle] = page
+            return handle
+        }
+    }
+
+    /// A JavaScript file of the plugin's own package.
+    private func packageScript(_ path: String) throws -> String {
+        guard !path.isEmpty, !path.hasPrefix("/"), path.hasSuffix(".js"), !path.split(separator: "/").contains("..") else {
+            throw HostFailure("invalid-argument", "Bad script path")
+        }
+        guard let text = try? String(contentsOf: directory.appendingPathComponent(path), encoding: .utf8) else {
+            throw HostFailure("invalid-argument", "No script \(path) in the package")
+        }
+        return text
+    }
+
+    private static func pluginError(_ error: Error) -> PluginError {
+        error as? PluginError ?? (error is CancellationError ? .pageClosed : .host("page", error.localizedDescription))
     }
 
     // MARK: Networking

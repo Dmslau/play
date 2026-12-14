@@ -57,6 +57,7 @@ struct NowPlayingView: View {
     @AppStorage("player.singleColumnLyricsVisible") private var showsSingleColumnLyrics = true
     @State private var loadedArtwork = CachedImageState()
     @State private var loadedArtworkColors: ArtworkColors = .fallback
+    @StateObject private var motionCover = MotionCoverModel()
     @State private var portraitLyricsEntrancePresented = true
     @State private var portraitLyricsEntranceStartedAt: ContinuousClock.Instant?
     @State private var portraitLyricsExitStartedAt: ContinuousClock.Instant?
@@ -88,7 +89,7 @@ struct NowPlayingView: View {
                 NowPlayingTouchShield()
                     .ignoresSafeArea()
                 #endif
-                backdrop
+                backdrop(size: geo.size)
 
                 #if os(iOS)
                 if usesPortraitLayout(size: geo.size) {
@@ -135,6 +136,13 @@ struct NowPlayingView: View {
         }
         .task(id: player.currentTrack?.id) {
             await player.loadCurrentLyricsIfNeeded()
+        }
+        .task(id: MotionCoverRequest(trackID: player.currentTrack?.id, enabled: motionCoverEnabled,
+                                     presented: player.showNowPlaying)) {
+            // Browsing never triggers a lookup, and the cover stays in place
+            // while the closing page animates away.
+            guard player.showNowPlaying else { return }
+            await motionCover.load(motionCoverEnabled ? player.currentTrack : nil)
         }
         #endif
         .onChange(of: player.currentTrack?.id) { _ in
@@ -198,13 +206,50 @@ struct NowPlayingView: View {
         #endif
     }
 
-    private var backdrop: some View {
-        NowPlayingFluidBackground(artwork: artworkImage, artworkKey: player.currentTrack?.album.picUrl,
-                                  colors: colors, playing: player.isPlaying)
+    private func backdrop(size: CGSize) -> some View {
+        #if os(iOS)
+        let immersive = showsMotionCover(size: size)
+        #else
+        let immersive = false
+        #endif
+        // The flowing background rests while the motion cover hides it.
+        return NowPlayingFluidBackground(artwork: artworkImage, artworkKey: player.currentTrack?.album.picUrl,
+                                         colors: colors, playing: player.isPlaying && !immersive)
             .environment(\.colorScheme, backgroundColorScheme)
+            #if os(iOS)
+            .overlay {
+                if let cover = motionCover.cover, usesPortraitLayout(size: size) {
+                    // Mounted but paused behind the lyrics, so returning to the
+                    // artwork shows a frame at once.
+                    NowPlayingMotionCover(cover: cover, playing: immersive && player.isPlaying && player.showNowPlaying,
+                                          onReady: { motionCover.markReady(cover) })
+                        .opacity(immersive ? 1 : 0)
+                        .animation(.easeInOut(duration: 0.45), value: immersive)
+                        .id(cover.url)
+                        .transition(.opacity)
+                }
+            }
+            .animation(.easeInOut(duration: 0.45), value: motionCover.cover)
+            #endif
     }
 
     #if os(iOS)
+    private struct MotionCoverRequest: Equatable {
+        let trackID: Int?
+        let enabled: Bool
+        let presented: Bool
+    }
+
+    private var motionCoverEnabled: Bool {
+        UIDevice.current.userInterfaceIdiom == .phone && settings.motionCoverEnabled && !reducePlayerMotion
+    }
+
+    /// The artwork page is filled by the motion cover. Until its first frame
+    /// is ready the still cover stays.
+    private func showsMotionCover(size: CGSize) -> Bool {
+        motionCover.isReady(for: player.currentTrack) && portraitShowsArtwork && usesPortraitLayout(size: size)
+    }
+
     private var currentArtworkURL: URL? {
         player.currentTrack?.album.picUrl?.resizedImageURL(1536)
     }
@@ -595,12 +640,17 @@ struct NowPlayingView: View {
             let frame = expanded ? portraitArtworkPageFrame : CGRect(x: headerLeading, y: 0, width: 72, height: 72)
             let pausedInset = expanded && !player.isPlaying ? frame.width * (1 - 0.74) / 2 : 0
             let displayedFrame = frame.insetBy(dx: pausedInset, dy: pausedInset)
+            let motionReady = motionCover.isReady(for: player.currentTrack)
             NowPlayingPortraitArtwork(image: artworkImage, isArtworkPage: expanded, isPlaying: player.isPlaying)
                 .frame(width: displayedFrame.width, height: displayedFrame.height)
                 .position(x: displayedFrame.midX, y: displayedFrame.midY)
                 .animation(PortraitPageMotion.artwork(reduced: reducePlayerMotion), value: expanded)
                 .animation(reducePlayerMotion ? nil : PortraitPageMotion.smooth(duration: 0.48),
                            value: player.isPlaying)
+                // The motion cover takes over the page; the still cover comes
+                // back as it travels to the lyrics header.
+                .opacity(expanded && motionReady ? 0 : 1)
+                .animation(.easeInOut(duration: 0.35), value: expanded && motionReady)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }

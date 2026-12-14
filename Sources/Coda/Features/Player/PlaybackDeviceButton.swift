@@ -239,7 +239,6 @@ private struct OutputDevicePanel: View {
     @FocusState private var focused: Bool
 
     enum Row: Hashable {
-        case systemDefault
         case device(uid: String)
         case soundSettings
     }
@@ -256,14 +255,6 @@ private struct OutputDevicePanel: View {
                 .padding(.top, 12)
                 .padding(.bottom, 6)
 
-            deviceRow(
-                .systemDefault,
-                title: Text("系统默认"),
-                subtitle: controller.systemDefaultName.map { Text(verbatim: $0) }
-                    ?? Text("跟随系统设置"),
-                symbol: "speaker.wave.2",
-                isSelected: controller.selection == .systemDefault)
-
             ForEach(sections, id: \.group) { section in
                 sectionHeader(section.group)
                 ForEach(section.devices) { device in
@@ -272,7 +263,7 @@ private struct OutputDevicePanel: View {
                         title: Text(verbatim: device.name),
                         subtitle: device.kind.transportLabel,
                         symbol: device.symbolName,
-                        isSelected: controller.selection == .device(uid: device.uid))
+                        isSelected: device.id == controller.currentDeviceID)
                 }
                 if section.group == .airPlay, section.devices.isEmpty {
                     Text("AirPlay 音箱需先在控制中心或“声音”设置中选择一次，才会出现在这里")
@@ -389,9 +380,7 @@ private struct OutputDevicePanel: View {
     }
 
     private func rows(in sections: [AudioOutputSection]) -> [Row] {
-        [.systemDefault]
-            + sections.flatMap { $0.devices.map { Row.device(uid: $0.uid) } }
-            + [.soundSettings]
+        sections.flatMap { $0.devices.map { Row.device(uid: $0.uid) } } + [.soundSettings]
     }
 
     /// The first arrow press starts from the checked row, as a native menu
@@ -399,13 +388,8 @@ private struct OutputDevicePanel: View {
     private func move(by step: Int, in sections: [AudioOutputSection]) {
         let all = rows(in: sections)
         let current = highlighted ?? hovered.row
-        let anchor: Row = current ?? {
-            switch controller.selection {
-            case .systemDefault: return .systemDefault
-            case .device(let uid): return .device(uid: uid)
-            }
-        }()
-        guard let index = all.firstIndex(of: anchor) else {
+        let anchor = current ?? controller.currentDevice.map { Row.device(uid: $0.uid) }
+        guard let anchor, let index = all.firstIndex(of: anchor) else {
             highlighted = all.first
             return
         }
@@ -425,21 +409,15 @@ private struct OutputDevicePanel: View {
     private func pick(_ row: Row) {
         dismiss()
         switch row {
-        case .systemDefault:
-            select(.systemDefault)
         case .device(let uid):
-            select(.device(uid: uid))
+            if let device = controller.devices.first(where: { $0.uid == uid }) {
+                controller.select(device)
+            }
         case .soundSettings:
             SoundSettings.open()
         }
     }
 
-    /// Re-picking the current row is a no-op here: `select` always re-points
-    /// the engine, which is an audible rebuild for nothing.
-    private func select(_ selection: AudioOutputSelection) {
-        guard selection != controller.selection else { return }
-        controller.select(selection)
-    }
 }
 
 /// One row of the panel, owning its own hover state.
@@ -545,7 +523,7 @@ struct CurrentPlaybackDeviceButton: View {
     var body: some View {
         Button { isPresented.toggle() } label: {
             HStack(spacing: 8) {
-                Image(systemName: controller.isRoutedAway ? "hifispeaker" : "laptopcomputer")
+                Image(systemName: controller.currentDevice?.symbolName ?? "hifispeaker")
                     .frame(width: min(24, controlWidth))
                     .font(.system(size: iconSize, weight: .medium))
                     .offset(x: resolvedOffset)

@@ -497,16 +497,6 @@ final class PlayerService: ObservableObject {
         }
         observePrefetchInputs()
         setUpAutoMix()
-        #if os(macOS)
-        // macOS output routing (incl. AirPlay endpoints the system publishes):
-        // the controller owns the device list and the user's choice, and this
-        // is the only place it reaches the engine. Restores the persisted
-        // device as a side effect.
-        let engine = engine
-        AudioOutputController.shared.attach { deviceID in
-            engine.setOutputDevice(deviceID ?? AudioOutputDevices.defaultDeviceID())
-        }
-        #endif
         // The cache keeps its default limit until something writes to it, and
         // trims to that on every release; a cache-only session must not lose
         // songs on the way.

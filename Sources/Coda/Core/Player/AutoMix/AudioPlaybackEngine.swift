@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Adapted from MeloX 8dc11423 (GPL-3.0-only). See ThirdPartyNotices/MeloX.md.
 @preconcurrency import AVFoundation
-#if os(macOS)
-import CoreAudio
-#endif
 
 /// An address a deck can open, as AutoMix hands it around.
 struct PlaybackSource: Equatable, Sendable {
@@ -130,12 +127,6 @@ final class AudioPlaybackEngine {
         clockTask?.cancel()
         clockTask = nil
     }
-
-    #if os(macOS)
-    func setOutputDevice(_ deviceID: AudioDeviceID?) {
-        for deck in decks { deck.setOutputDevice(deviceID) }
-    }
-    #endif
 
     // MARK: AutoMix
 

@@ -2,12 +2,26 @@ import CoreImage.CIFilterBuiltins
 import Foundation
 import SwiftUI
 
-/// One QR sign-in attempt on a platform. Coda's login sheet shows the code,
-/// the status and the channel picker; the platform subclass fetches the code
-/// and waits for confirmation. Kept across app switches, so returning from
-/// the official app resumes the same code instead of asking for a new one.
+/// One sign-in attempt on a platform: by QR code, by a code sent to a phone,
+/// or on the platform's own web page. Coda's login sheet shows the QR code, the
+/// form, the status and the pickers; the platform subclass talks to the
+/// platform. Kept across app switches, so returning from another app resumes
+/// the same code, and what was typed is still there.
 @MainActor
 class PlatformQRLogin: ObservableObject {
+    /// A way to sign in.
+    enum Method: String, CaseIterable, Identifiable {
+        case qr, sms, web
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .qr: return String(localized: "扫码")
+            case .sms: return String(localized: "短信验证码")
+            case .web: return String(localized: "网页登录")
+            }
+        }
+    }
+
     struct Channel: Identifiable, Hashable {
         let id: String
         let name: String
@@ -21,6 +35,18 @@ class PlatformQRLogin: ObservableObject {
     @Published var image: PlatformImage?
     @Published var status = String(localized: "正在获取二维码…")
     @Published var channel: Channel?
+    @Published var method = Method.qr
+    /// What went wrong, or what to do next, on the phone form and the web page.
+    @Published var message: String?
+    /// The notice that a code is on its way; `message` is for what went wrong.
+    @Published var codeSent = false
+    @Published var phone = ""
+    @Published var smsCode = ""
+    /// When another text message may be asked for; nil before the first one.
+    @Published var resendDate: Date?
+
+    /// The ways this platform offers, in the order shown.
+    var methods: [Method] { [.qr] }
 
     /// Choices of code (QQ: QQ, WeChat, QQ Music App); empty when there is one.
     var channels: [Channel] { [] }
@@ -47,7 +73,30 @@ class PlatformQRLogin: ObservableObject {
     /// The sheet went away.
     func cancel() {}
 
+    /// Texts a code to the phone; returns the seconds until another may be sent.
+    func sendSmsCode(phone: String) async throws -> Int { throw MusicProviderError.unsupported }
+    func signIn(phone: String, smsCode: String) async throws -> Confirmed { throw MusicProviderError.unsupported }
+    /// Opens the platform's page and waits until the user signed in there.
+    func signInOnWeb() async throws -> Confirmed { throw MusicProviderError.unsupported }
+    /// The user left the phone form or the web page: ends whatever it shows.
+    func cancelForm() {}
+
     // MARK: Shared helpers
+
+    /// The digits of a mainland China number, as typed, pasted or filled in by
+    /// the system ("+86 138 …"); nil when it is not one.
+    static func mainlandPhone(_ text: String) -> String? {
+        var digits = text.filter { $0.isASCII && $0.isNumber }
+        for prefix in ["0086", "86"] where digits.count == 11 + prefix.count && digits.hasPrefix(prefix) {
+            digits.removeFirst(prefix.count)
+        }
+        return digits.count == 11 && digits.first == "1" ? digits : nil
+    }
+
+    static func smsCode(_ text: String) -> String? {
+        let digits = text.filter { $0.isASCII && $0.isNumber }
+        return (4...8).contains(digits.count) ? digits : nil
+    }
 
     enum PollResult {
         case waiting, scanned, expired

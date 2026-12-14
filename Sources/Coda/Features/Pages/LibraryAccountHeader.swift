@@ -47,6 +47,10 @@ struct LibraryAccountHeader: View {
     let extras: [LibraryShortcut]
 
     @State private var width: CGFloat = 0
+    @State private var shortcutsWidth: CGFloat = 0
+    /// The labeled rows' natural widths, read off `shortcutRulers`.
+    @State private var fullRowWidth: CGFloat = .infinity
+    @State private var mainRowWidth: CGFloat = .infinity
 
     /// The avatar's side, which is also the right column's height: the platform
     /// line sits on the avatar's top edge and the shortcuts on its bottom edge.
@@ -127,20 +131,63 @@ struct LibraryAccountHeader: View {
 
     /// The widest row that fits: every shortcut labeled, then the three main ones
     /// labeled with the rest behind "more", then four equally spaced circles.
+    ///
+    /// Not a `ViewThatFits`: it rebuilds its candidates on every measurement, and
+    /// on iOS 18 a `Menu` among them invalidates the layout each time it is
+    /// rebuilt. The library tab stays mounted, so that loop held the main thread
+    /// at 100% CPU on every page from launch on. Static labels are measured
+    /// instead, and only the row on screen is ever built.
     private var shortcuts: some View {
-        ViewThatFits(in: .horizontal) {
-            labeledRow(includingExtras: true)
-            labeledRow(includingExtras: false)
-            circleRow
+        Group {
+            if fullRowWidth <= shortcutsWidth {
+                labeledRow(includingExtras: true)
+            } else if mainRowWidth <= shortcutsWidth {
+                labeledRow(includingExtras: false)
+            } else {
+                circleRow
+            }
         }
         .buttonStyle(.plain)
         .foregroundStyle(.primary)
+        // `minWidth: 0` keeps a wide row from stretching the width it is chosen by.
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { shortcutsWidth = $0 }
+        .background { shortcutRulers }
     }
+
+    private var shortcutRulers: some View {
+        ZStack {
+            labeledRowRuler(includingExtras: true)
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { fullRowWidth = $0 }
+            labeledRowRuler(includingExtras: false)
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { mainRowWidth = $0 }
+        }
+        .hidden()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    /// `labeledRow`'s size without its buttons, menu and glass.
+    private func labeledRowRuler(includingExtras: Bool) -> some View {
+        HStack(spacing: Self.labeledRowSpacing) {
+            LibraryShortcutCapsuleLabel(title: String(localized: "云盘"), icon: "icloud")
+            LibraryShortcutCapsuleLabel(title: String(localized: "最近"), icon: "clock")
+            LibraryShortcutCapsuleLabel(title: String(localized: "下载"), icon: "arrow.down")
+            if includingExtras {
+                ForEach(extras) { LibraryShortcutCapsuleLabel(title: $0.title, icon: $0.icon) }
+            } else if !extras.isEmpty {
+                Color.clear.frame(width: LibraryShortcutCapsule.height, height: LibraryShortcutCapsule.height)
+            }
+        }
+        .fixedSize()
+    }
+
+    private static let labeledRowSpacing: CGFloat = 8
 
     // These push a page: static glass with a press scale, since interactive glass
     // keeps animating its touch response under the push on iOS 26.
     private func labeledRow(includingExtras: Bool) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Self.labeledRowSpacing) {
             cloudButton { LibraryShortcutCapsule(title: String(localized: "云盘"), icon: "icloud") }
             Button(action: onRecents) { LibraryShortcutCapsule(title: String(localized: "最近"), icon: "clock") }
                 .buttonStyle(.pressable)
@@ -225,6 +272,17 @@ private struct LibraryShortcutCapsule: View {
     let icon: String
 
     var body: some View {
+        LibraryShortcutCapsuleLabel(title: title, icon: icon)
+            .libraryGlass(in: Capsule())
+    }
+}
+
+/// The capsule's content at its full size, without the glass.
+private struct LibraryShortcutCapsuleLabel: View {
+    let title: String
+    let icon: String
+
+    var body: some View {
         HStack(spacing: 6) {
             Image(systemName: icon)
                 .font(.system(size: 16, weight: .semibold))
@@ -233,8 +291,7 @@ private struct LibraryShortcutCapsule: View {
                 .lineLimit(1)
         }
         .padding(.horizontal, 16)
-        .frame(height: Self.height)
-        .libraryGlass(in: Capsule())
+        .frame(height: LibraryShortcutCapsule.height)
     }
 }
 
