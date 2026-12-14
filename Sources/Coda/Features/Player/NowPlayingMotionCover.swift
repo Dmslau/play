@@ -1,5 +1,6 @@
 #if os(iOS)
 import AVFoundation
+import CoreImage
 import SwiftUI
 
 /// A motion cover on disk and the colour the page continues in below it.
@@ -9,9 +10,11 @@ struct MotionCover: Equatable {
 
     /// The video's bottom edge, darkened until white text reads on it.
     static func load(_ url: URL) async -> MotionCover? {
-        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
-        generator.maximumSize = CGSize(width: 240, height: 320)
-        guard let frame = try? await generator.image(at: .zero).image else { return nil }
+        let asset = AVURLAsset(url: url)
+        guard let frame = await firstFrame(of: asset) else {
+            RunLog.warning(.playback, "动态封面首帧解析失败：\(url.lastPathComponent)")
+            return nil
+        }
         let strip = CGRect(x: 0, y: frame.height * 9 / 10, width: frame.width, height: max(1, frame.height / 10))
         var pixel = [UInt8](repeating: 0, count: 4)
         guard let edge = frame.cropping(to: strip),
@@ -21,6 +24,47 @@ struct MotionCover: Equatable {
         context.interpolationQuality = .medium
         context.draw(edge, in: CGRect(x: 0, y: 0, width: 1, height: 1))
         return MotionCover(url: url, base: readable(pixel.prefix(3).map { Double($0) / 255 }))
+    }
+
+    /// The still frame the page paints under the playing video. Apple's exports
+    /// do not always let the image generator read time zero, so walk forward
+    /// and finally decode the first frame straight from the video track.
+    private static func firstFrame(of asset: AVURLAsset) async -> CGImage? {
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.maximumSize = CGSize(width: 240, height: 320)
+        generator.appliesPreferredTrackTransform = true
+        for time in [CMTime.zero, CMTime(value: 200, timescale: 1000), CMTime(value: 1000, timescale: 1000)] {
+            if let image = try? await generator.image(at: time).image { return image }
+        }
+        guard let track = try? await asset.loadTracks(withMediaType: .video).first else { return nil }
+        return await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                guard let reader = try? AVAssetReader(asset: asset) else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                let settings: [String: Any] = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
+                let output = AVAssetReaderTrackOutput(track: track, outputSettings: settings)
+                output.alwaysCopiesSampleData = false
+                guard reader.canAdd(output) else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                reader.add(output)
+                guard reader.startReading() else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                var image: CGImage?
+                if let sample = output.copyNextSampleBuffer(),
+                   let buffer = CMSampleBufferGetImageBuffer(sample) {
+                    let source = CIImage(cvPixelBuffer: buffer)
+                    image = CIContext(options: nil).createCGImage(source, from: source.extent)
+                }
+                reader.cancelReading()
+                continuation.resume(returning: image)
+            }
+        }
     }
 
     /// Scales the colour down to a relative luminance of 0.16, where white
@@ -124,6 +168,7 @@ private struct LoopingVideo: UIViewRepresentable {
     func updateUIView(_ view: LoopingVideoView, context: Context) {
         view.onReady = onReady
         view.playing = playing
+        view.prepare()
     }
 
     static func dismantleUIView(_ view: LoopingVideoView, coordinator: ()) { view.stop() }
@@ -141,6 +186,7 @@ final class LoopingVideoView: UIView {
     private var looper: AVPlayerLooper?
     private var readiness: NSKeyValueObservation?
     private var activation: NSObjectProtocol?
+    private var prepared = false
 
     init(url: URL) {
         super.init(frame: .zero)
@@ -166,6 +212,30 @@ final class LoopingVideoView: UIView {
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
     deinit { if let activation { NotificationCenter.default.removeObserver(activation) } }
+
+    /// The page only shows the video once the layer reports a displayable
+    /// frame, but the player stays paused until it does — and a paused player
+    /// does not always draw one. Run a short silent burst to force a frame out,
+    /// then fall back to the item's own readiness so a device that never posts
+    /// that callback still switches over.
+    func prepare() {
+        guard !prepared else { return }
+        prepared = true
+        if !playing {
+            player.playImmediately(atRate: 1)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
+                guard let self, !self.playing else { return }
+                self.player.pause()
+            }
+        }
+        for delay in [0.5, 1.5] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self, self.player.currentItem?.status == .readyToPlay else { return }
+                RunLog.info(.playback, "动态封面兜底就绪（item ready）")
+                self.onReady()
+            }
+        }
+    }
 
     private func apply() { playing ? player.play() : player.pause() }
 
