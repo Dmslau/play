@@ -1,6 +1,6 @@
 import Network
 import XCTest
-@testable import DeckHarness
+@testable import CodaCore
 
 /// A stream that cannot open must end in an error the player can act on,
 /// never in endless buffering.

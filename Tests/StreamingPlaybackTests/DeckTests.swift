@@ -1,6 +1,6 @@
 import AVFoundation
 import XCTest
-@testable import DeckHarness
+@testable import CodaCore
 
 /// Host-only integration tests of the iOS deck adapter, using muted playback.
 /// The harness compiles the same sources; no iPad test runner is involved.

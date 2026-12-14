@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Adapted from MeloX a41ea0e1 and 8dc11423 (GPL-3.0-only). See ThirdPartyNotices/MeloX.md.
 @preconcurrency import AVFoundation
-#if os(macOS)
-import CoreAudio
-#endif
 
 enum AudioPlaybackState: Equatable { case idle, loading, paused, playing }
 
@@ -35,10 +32,6 @@ final class AudioPlaybackDeck: NSObject, @preconcurrency AudioPlayerDelegate {
     var sampleSink: ((AVAudioPCMBuffer) -> Void)?
     /// The three-band EQ AutoMix moves during a hand-over; flat otherwise.
     private let autoMixEqualizer = AutoMixEqualizerProcessor()
-    #if os(macOS)
-    /// The output device each new player is routed to (nil: system default).
-    private var outputDeviceID: AudioDeviceID?
-    #endif
 
     var hasCurrentItem: Bool { itemID != nil }
     var sourceURL: URL? { source }
@@ -119,9 +112,6 @@ final class AudioPlaybackDeck: NSObject, @preconcurrency AudioPlayerDelegate {
         player.volume = 0
         player.delegate = self
         autoMixEqualizer.attach(to: player)
-        #if os(macOS)
-        player.setOutputDevice(outputDeviceID)
-        #endif
         if let sampleSink {
             player.frameFiltering.add(entry: "coda.spectrum") { buffer, _ in sampleSink(buffer) }
         }
@@ -157,13 +147,6 @@ final class AudioPlaybackDeck: NSObject, @preconcurrency AudioPlayerDelegate {
     }
 
     func resetAutoMixEqualizer() { setAutoMixEqualizer(lowGain: 0, midGain: 0, highGain: 0) }
-
-    #if os(macOS)
-    func setOutputDevice(_ deviceID: AudioDeviceID?) {
-        outputDeviceID = deviceID
-        player?.setOutputDevice(deviceID)
-    }
-    #endif
 
     func pause() {
         wantsPlayback = false

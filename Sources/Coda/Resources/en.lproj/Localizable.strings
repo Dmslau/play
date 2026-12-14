@@ -305,6 +305,17 @@
 "验证码" = "Verification code";
 "获取验证码" = "Send Code";
 "验证码已发送" = "Code sent";
+"扫码" = "QR Code";
+"短信验证码" = "SMS Code";
+"网页登录" = "Web";
+"登录方式" = "Sign-in method";
+"打开登录网页" = "Open Sign-in Page";
+"在平台的官方网页中登录，完成后会自动回到这里。密码只提交给平台，Coda 只保存登录凭证。" = "Sign in on the platform’s official page; you return here when done. Your password goes only to the platform, and Coda keeps only the sign-in credentials.";
+"仅支持大陆手机号。平台可能要求先完成安全验证；收不到验证码时请改用扫码登录。" = "Mainland China numbers only. The platform may ask for a security check first. If no code arrives, sign in with a QR code.";
+"请填写 11 位大陆手机号" = "Enter an 11-digit mainland China number";
+"请填写手机号和短信中的验证码" = "Enter your number and the code from the text message";
+"%lld 秒后重发" = "Resend in %llds";
+"平台没有返回登录凭证" = "The platform returned no sign-in credentials";
 "登录失败，请重试" = "Sign-in failed — please try again";
 "只有一台设备？截图二维码，到网易云音乐 App 的扫一扫里选择相册识别，然后回到这里即可" = "Only one device? Screenshot the QR code, pick it from your photo library in the NetEase Cloud Music app’s scanner, then come back here";
 
@@ -334,10 +345,7 @@
 /* Output device menu (macOS) */
 "系统默认" = "System Default";
 "输出设备：%@" = "Output Device: %@";
-"“%@”已断开，已切换到系统默认输出" = "“%@” disconnected — switched to the system default output";
-"系统默认 · %@" = "System Default · %@";
 "输出设备" = "Output";
-"跟随系统设置" = "Follows System Settings";
 "此 Mac" = "This Mac";
 "外接设备" = "External";
 "虚拟设备" = "Virtual";
@@ -505,6 +513,10 @@
 /* Cross-device sync */
 "同步" = "Sync";
 "杂项" = "Miscellaneous";
+"实验性功能" = "Experimental";
+"每张专辑的视频约 10 MB，仅下载一次，低数据模式下不下载。匹配不到时显示静态封面。" = "About 10 MB of video per album, downloaded once and never in Low Data Mode. The still cover shows when there is no match.";
+"动态封面" = "Motion Covers";
+"用歌名、歌手与专辑名在 Apple Music 网页匹配动态封面，在播放页大封面中全屏显示" = "Finds motion artwork on Apple Music's website by song, artist and album, and fills the player's artwork page with it";
 "播放页常亮" = "Keep Screen On in Player";
 "停留在播放页时屏幕不会自动锁定" = "The screen won't auto-lock while the player is open";
 "允许与其他应用同时播放" = "Play Alongside Other Apps";
@@ -639,7 +651,7 @@
 "歌曲缓存上限" = "Song Cache Limit";
 "临时文件" = "Temporary Files";
 "未完成或中断的网络下载、上传等临时文件，可放心删除。" = "Leftovers from unfinished or interrupted downloads and uploads. Safe to delete.";
-"浏览时加载的封面与图片。删除后保留已下载歌曲的封面。" = "Artwork and images loaded while browsing. Artwork for downloaded songs is kept.";
+"浏览时加载的封面、动态封面与图片。删除后保留已下载歌曲的封面。" = "Artwork, motion covers and images loaded while browsing. Artwork for downloaded songs is kept.";
 "暂存最近播放的歌曲，包括汽水音乐解密后的音频，不含已下载音乐。" = "Recently played songs, including decrypted Qishui audio. Downloads are not included.";
 "偏好设置、播放队列与系统生成的启动快照。" = "Preferences, playback queue, and system launch snapshots.";
 "可删除的项目会在需要时重新获取或生成；最近 10 分钟内写入的歌曲与临时文件会暂时保留。账号资料在退出登录后删除，下载索引随已下载歌曲一同删除。" = "Deletable items are fetched or rebuilt when needed. Songs and temporary files written in the last 10 minutes are kept for now. Account details are removed when you sign out, and the download index is removed with downloaded songs.";

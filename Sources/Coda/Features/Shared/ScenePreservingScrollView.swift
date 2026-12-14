@@ -13,6 +13,13 @@ struct ScenePreservingScrollView<Content: View>: View {
     private var allowsChromeOverflow: Bool {
         !compactWindowLayout && (mainColumnGeometry?.layout.leadingInset ?? 0) > 0
     }
+
+    /// Cards grow by 2% under the pointer. A cover flattened by `drawingGroup`
+    /// is only rasterized inside the scroll view's bounds, even with clipping
+    /// disabled, so a shelf exactly as tall as its cards cut the grown cover
+    /// flat at the top and bottom. Room inside, cancelled outside, keeps the
+    /// layout; it stays within the gap between a shelf and its header.
+    private var verticalClearance: CGFloat { axes == .horizontal ? 8 : 0 }
     #endif
     #if os(iOS)
     @StateObject private var position: SceneScrollPosition
@@ -45,6 +52,8 @@ struct ScenePreservingScrollView<Content: View>: View {
         if #available(iOS 17.0, *) { return 0 }
         return 44
     }
+
+    private var verticalClearance: CGFloat { fingerTouchClearance }
     #endif
 
     /// Leading edge of this scroll view's laid-out frame, in window space.
@@ -87,13 +96,11 @@ struct ScenePreservingScrollView<Content: View>: View {
                     store: axes.contains(.vertical) ? scrollStore : nil, page: scrollPage,
                     isPrimaryContent: isPrimaryContent && axes == .vertical,
                     allowsChromeOverflow: allowsChromeOverflow))
-                .padding(.vertical, fingerTouchClearance)
                 #endif
+                .padding(.vertical, verticalClearance)
                 .padding(.leading, leadingChromeOverflow)
         }
-        #if os(iOS)
-        .padding(.vertical, -fingerTouchClearance)
-        #endif
+        .padding(.vertical, -verticalClearance)
         .padding(.leading, -leadingChromeOverflow)
         // Measured outside the negative padding: only attach when chrome overflow is active.
         .modifier(ChromeOverflowMinXReader(enabled: axes == .horizontal && allowsChromeOverflow, layoutMinX: $layoutMinX))

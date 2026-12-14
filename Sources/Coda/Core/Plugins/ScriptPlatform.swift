@@ -1,5 +1,7 @@
+import Combine
 import CryptoKit
 import Foundation
+import SwiftUI
 
 /// A platform served by a plugin: one generic adapter for every plugin source
 /// (docs/architecture/plugin-system.md §4.2). Each Coda capability is mapped
@@ -121,7 +123,8 @@ final class ScriptPlatform: MusicPlatform {
         ("playback.audio@1", "getAudioSource", [.playback]), ("playback.audio@1", "qualityOptions", [.audioQualities]),
         ("reports@1", "reportPlayback", [.playbackReporting]), ("reports@1", "recentPlay", [.playbackReporting]),
         ("lyrics@1", "getLyrics", [.lyrics]),
-        ("auth@1", "createQr", [.login]), ("auth@1", "getProfile", [.profile]),
+        ("auth@1", "createQr", [.login]), ("auth@1", "smsLogin", [.login]), ("auth@1", "webLogin", [.login]),
+        ("auth@1", "getProfile", [.profile]),
         ("library@1", "getUserPlaylists", [.userPlaylists]), ("library@1", "getLikedSongs", [.likedSongs]),
         ("library@1", "getUserAlbums", [.collectionAlbums]), ("library@1", "getFollowedArtists", [.collectionArtists]),
         ("library@1", "getRecentSongs", [.recentPlays]),
@@ -296,7 +299,7 @@ extension ScriptPlatform {
     }
 
     func makeQRLogin() -> PlatformQRLogin? {
-        has("auth@1", "createQr") ? ScriptQRLogin(platform: self) : nil
+        ScriptQRLogin.methods(of: self).isEmpty ? nil : ScriptQRLogin(platform: self)
     }
 
     func prepareSession() async {
@@ -393,7 +396,8 @@ extension ScriptPlatform {
     }
 }
 
-/// `auth@1` QR sign-in: `createQr(channel?)` gives a code, `checkLogin(key)` its state.
+/// `auth@1` sign-in. QR: `createQr(channel?)` gives a code, `checkLogin(key)` its state.
+/// Phone: `sendSmsCode`, then `smsLogin`. Web: `webLogin`, which opens the platform's page.
 @MainActor
 final class ScriptQRLogin: PlatformQRLogin {
     private struct ChannelSpec {
@@ -406,17 +410,55 @@ final class ScriptQRLogin: PlatformQRLogin {
     private let channelSpecs: [ChannelSpec]
     private var key: String?
     private var promptText = ""
+    let pluginID: String
+    private let offered: [Method]
+    private var relay: AnyCancellable?
+
+    /// Sending a text and signing in may stop at a check of the platform's own,
+    /// which the user takes their time over.
+    private static let formTimeout: TimeInterval = 10 * 60
+
+    static func methods(of platform: ScriptPlatform) -> [Method] {
+        Method.allCases.filter {
+            switch $0 {
+            case .qr: return platform.has("auth@1", "createQr")
+            case .sms: return platform.has("auth@1", "sendSmsCode") && platform.has("auth@1", "smsLogin")
+            case .web: return platform.has("auth@1", "webLogin")
+            }
+        }
+    }
 
     init(platform: ScriptPlatform) {
         self.platform = platform
+        pluginID = platform.runtime.manifest.id
         let raw = platform.registration.value("auth@1", "qrChannels")?.array ?? []
         channelSpecs = raw.compactMap { item in
             guard let id = item["id"]?.string, let name = item["name"]?.string else { return nil }
             return ChannelSpec(channel: Channel(id: id, name: name), prompt: item["prompt"]?.string,
                                singleDeviceHint: item["singleDeviceHint"]?.string)
         }
+        offered = Self.methods(of: platform)
         super.init()
         channel = channelSpecs.first?.channel
+        method = offered.first ?? .qr
+        // A page the plugin shows goes over this sign-in; redraw the sheet with it.
+        PluginInterface.shared.register(self)
+        relay = PluginInterface.shared.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+    }
+
+    private var page: PluginWebPage? {
+        PluginInterface.shared.page.flatMap { $0.plugin.id == pluginID ? $0 : nil }
+    }
+    private var webSession: PluginWebSession? {
+        PluginInterface.shared.webSession.flatMap { $0.isOverSignIn && $0.pluginID == pluginID ? $0 : nil }
+    }
+    override var verification: AnyView? {
+        if let webSession { return AnyView(PluginWebSessionView(session: webSession).id(webSession.id).interactiveDismissDisabled()) }
+        return page.map { AnyView(PluginWebPageView(page: $0).id($0.id).interactiveDismissDisabled()) }
+    }
+    override func cancelVerification() {
+        webSession?.cancel()
+        page?.dismiss()
     }
 
     private var selectedSpec: ChannelSpec? { channelSpecs.first { $0.channel.id == channel?.id } ?? channelSpecs.first }
@@ -431,7 +473,38 @@ final class ScriptQRLogin: PlatformQRLogin {
     override var hasPendingCode: Bool { key != nil }
     override func discardPendingCode() { key = nil; promptText = "" }
     override func cancel() {
-        guard let platform, let key, platform.has("auth@1", "cancelQr") else { return }
+        if let key { abandon(key) }
+        cancelForm()
+    }
+    override func cancelForm() {
+        cancelVerification()
+        guard let platform, platform.has("auth@1", "cancelLogin") else { return }
+        Task { _ = try? await platform.call("auth@1", "cancelLogin") }
+    }
+
+    override var methods: [Method] { offered }
+
+    override func sendSmsCode(phone: String) async throws -> Int {
+        let result = try await form("sendSmsCode", .object(["phone": .string(phone), "countryCode": .string("86")]))
+        return Int(result["resendSeconds"]?.double ?? 60)
+    }
+    override func signIn(phone: String, smsCode: String) async throws -> Confirmed {
+        try confirmed(await form("smsLogin", .object(["phone": .string(phone), "countryCode": .string("86"), "code": .string(smsCode)])))
+    }
+    override func signInOnWeb() async throws -> Confirmed { try confirmed(await form("webLogin")) }
+
+    private func form(_ member: String, _ arguments: JSONValue...) async throws -> JSONValue {
+        guard let platform else { throw PluginError.notRunning }
+        return try await platform.call("auth@1", member, arguments.first ?? .object([:]), timeout: Self.formTimeout)
+    }
+    private func confirmed(_ value: JSONValue) throws -> Confirmed {
+        let credentials = ScriptPlatform.credentials(value["credentials"])
+        guard !credentials.isEmpty else { throw PluginError.host("script", String(localized: "平台没有返回登录凭证")) }
+        return Confirmed(credentials: credentials,
+                         nickname: value["nickname"]?.string ?? credentials["nickname"] ?? platform?.descriptor.name ?? "")
+    }
+    private func abandon(_ key: String) {
+        guard let platform, platform.has("auth@1", "cancelQr") else { return }
         Task { _ = try? await platform.call("auth@1", "cancelQr", .string(key)) }
     }
 
@@ -449,7 +522,10 @@ final class ScriptQRLogin: PlatformQRLogin {
             } else {
                 qr = try await platform.call("auth@1", "createQr")
             }
-            try Task.checkCancellation()
+            if Task.isCancelled {
+                if let code = qr["key"]?.string { abandon(code) }
+                throw CancellationError()
+            }
             guard let code = qr["key"]?.string else { throw PluginError.host("script", "createQr returned no key") }
             if let image = qr["imageBase64"]?.string, let data = Data(base64Encoded: image) {
                 self.image = PlatformImage(data: data)
@@ -467,7 +543,10 @@ final class ScriptQRLogin: PlatformQRLogin {
             switch state["status"]?.string {
             case "scanned": return .scanned
             case "expired": return .expired
-            case "error": return .error(state["message"]?.string ?? String(localized: "登录失败"))
+            case "error":
+                let message = state["message"]?.string ?? String(localized: "登录失败")
+                RunLog.error(.account, "\(platform.descriptor.name) 扫码登录失败：\(message)")
+                return .error(message)
             case "confirmed":
                 let credentials = ScriptPlatform.credentials(state["credentials"])
                 return .success(Confirmed(credentials: credentials,
