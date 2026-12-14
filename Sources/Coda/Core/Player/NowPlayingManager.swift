@@ -187,12 +187,18 @@ final class NowPlayingManager {
     /// 只用已经在磁盘上的视频，绝不在锁屏元数据里等网络；
     /// 未命中时后台补齐，补到之后再挂一次，期间锁屏保持静态封面。
     private func updateMotionArtwork(track: Track, preview: UIImage?) {
-        guard #available(iOS 26.0, *) else { return }
+        guard #available(iOS 26.0, *) else {
+            RunLog.info(.playback, "锁屏动态封面：系统版本低于 iOS 26")
+            return
+        }
         guard SettingsManager.shared.motionCoverEnabled else {
+            RunLog.info(.playback, "锁屏动态封面：开关关闭")
             info[MPNowPlayingInfoProperty3x4AnimatedArtwork] = nil
             return
         }
+        RunLog.info(.playback, "锁屏动态封面：准备挂载 曲目=\(track.id) 预览=\(preview != nil)")
         if MotionCoverLockScreen.apply(to: &info, track: track, preview: preview) {
+            RunLog.info(.playback, "锁屏动态封面：已写入 nowPlayingInfo")
             return
         }
         motionArtworkTask?.cancel()
@@ -202,7 +208,10 @@ final class NowPlayingManager {
             _ = await MotionCoverStore.shared.video(for: track)
             guard !Task.isCancelled, self.player?.currentTrack?.id == track.id else { return }
             if MotionCoverLockScreen.apply(to: &self.info, track: track, preview: preview) {
+                RunLog.info(.playback, "锁屏动态封面：补齐后已写入 nowPlayingInfo")
                 MPNowPlayingInfoCenter.default().nowPlayingInfo = self.info
+            } else {
+                RunLog.info(.playback, "锁屏动态封面：补齐后仍未挂上")
             }
         }
     }
