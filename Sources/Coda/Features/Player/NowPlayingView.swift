@@ -139,6 +139,7 @@ struct NowPlayingView: View {
         }
         .task(id: MotionCoverRequest(trackID: player.currentTrack?.id, enabled: motionCoverEnabled,
                                      presented: player.showNowPlaying)) {
+            RunLog.info(.playback, "动态封面任务：show=\(player.showNowPlaying) enabled=\(motionCoverEnabled) track=\(player.currentTrack?.id ?? -1) reduceMotion=\(reducePlayerMotion) idiom=\(UIDevice.current.userInterfaceIdiom.rawValue)")
             // Browsing never triggers a lookup, and the cover stays in place
             // while the closing page animates away.
             guard player.showNowPlaying else { return }
