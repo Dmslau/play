@@ -69,19 +69,26 @@ enum MotionCoverLockScreen {
         return "\(Int(abs(size.width)))x\(Int(abs(size.height)))"
     }
 
-    /// 方形封面按中心裁成 3:4，和动效视频的宽高比一致；
+    /// 封面按中心裁成 3:4，和动效视频的宽高比一致；
     /// 比例差太多的图会被系统拒绝，所以在交出去之前先裁好。
+    /// 正方形封面（多数情况）要按高度保留、横向裁窄，原来的实现只处理了
+    /// 「图比 3:4 更高」这一种，正方形会被原样交出去而被系统丢弃。
     private static func threeByFour(_ image: UIImage) -> UIImage {
-        let size = image.size
-        guard size.width > 0, size.height > 0 else { return image }
-        let target = CGSize(width: size.width, height: size.width * 4 / 3)
-        guard target.height <= size.height else { return image }
-        let originY = (size.height - target.height) / 2
-        let scaled = CGRect(x: 0,
-                            y: originY * image.scale,
-                            width: target.width * image.scale,
-                            height: target.height * image.scale)
-        guard let cropped = image.cgImage?.cropping(to: scaled) else { return image }
+        guard let cg = image.cgImage, cg.width > 0, cg.height > 0 else { return image }
+        let width = CGFloat(cg.width)
+        let height = CGFloat(cg.height)
+        let ratio: CGFloat = 3.0 / 4.0
+        let rect: CGRect
+        if width / height > ratio {
+            // Too wide: keep the full height, crop the sides.
+            let targetWidth = height * ratio
+            rect = CGRect(x: (width - targetWidth) / 2, y: 0, width: targetWidth, height: height)
+        } else {
+            // Too tall: keep the full width, crop top and bottom.
+            let targetHeight = width / ratio
+            rect = CGRect(x: 0, y: (height - targetHeight) / 2, width: width, height: targetHeight)
+        }
+        guard let cropped = cg.cropping(to: rect) else { return image }
         return UIImage(cgImage: cropped, scale: image.scale, orientation: image.imageOrientation)
     }
 }
