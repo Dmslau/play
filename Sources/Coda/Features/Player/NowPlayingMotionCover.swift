@@ -91,7 +91,11 @@ final class MotionCoverModel: ObservableObject {
     /// Runs inside the view's task; a track change cancels the wait, not the
     /// lookup itself.
     func load(_ track: Track?) async {
-        guard let track else { album = nil; return show(nil) }
+        guard let track else {
+            album = nil
+            RunLog.info(.playback, "动态封面：未传入曲目")
+            return show(nil)
+        }
         let saved = store.cached(for: track)
         album = track.album
         // The next song of the album keeps the video running.
@@ -99,11 +103,22 @@ final class MotionCoverModel: ObservableObject {
         show(nil)
         if saved == nil {
             // Skipping through songs should not search for each of them.
-            do { try await Task.sleep(for: .milliseconds(600)) } catch { return }
+            do { try await Task.sleep(for: .milliseconds(600)) } catch {
+                RunLog.info(.playback, "动态封面：等待被取消")
+                return
+            }
         }
-        guard let url = await store.video(for: track), !Task.isCancelled else { return }
+        guard let url = await store.video(for: track) else {
+            RunLog.info(.playback, "动态封面：没有可用视频（曲目 \(track.id)）")
+            return
+        }
+        guard !Task.isCancelled else {
+            RunLog.info(.playback, "动态封面：查找完成后任务被取消")
+            return
+        }
         let loaded = await MotionCover.load(url)
         guard !Task.isCancelled else { return }
+        RunLog.info(.playback, "动态封面：装载\(loaded == nil ? "失败" : "成功") \(url.lastPathComponent)")
         show(loaded)
     }
 
@@ -207,6 +222,7 @@ final class LoopingVideoView: UIView {
             forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             self?.apply()
         }
+        RunLog.info(.playback, "动态封面：视频视图已创建 \(url.lastPathComponent)")
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
@@ -221,6 +237,7 @@ final class LoopingVideoView: UIView {
     func prepare() {
         guard !prepared else { return }
         prepared = true
+        RunLog.info(.playback, "动态封面：视频视图进入准备")
         if !playing {
             player.playImmediately(atRate: 1)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
@@ -234,6 +251,16 @@ final class LoopingVideoView: UIView {
                 RunLog.info(.playback, "动态封面兜底就绪（item ready）")
                 self.onReady()
             }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+            guard let self else { return }
+            let item = self.player.currentItem
+            let status = item.map { "\($0.status.rawValue)" } ?? "nil"
+            var failure = "-"
+            if let item, let error = item.error { failure = error.localizedDescription }
+            let layerReady = (self.layer as? AVPlayerLayer)?.isReadyForDisplay ?? false
+            let size = "\(Int(self.bounds.width))x\(Int(self.bounds.height))"
+            RunLog.info(.playback, "动态封面诊断：item=\(status) error=\(failure) layerReady=\(layerReady) playing=\(self.playing) size=\(size)")
         }
     }
 
