@@ -278,6 +278,23 @@ struct HomeView: View {
     }
 }
 
+/// A fixed card width, or the full column when `size` is nil. The fixed case must
+/// be `width`, not `maxWidth`: a horizontal shelf measures its height with no
+/// proposed width, where `maxWidth` reports a wrapping title as one line. The
+/// shelf then came out one line short and clipped cards with two-line titles.
+private struct CoverCardWidth: ViewModifier {
+    let size: CGFloat?
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if let size {
+            content.frame(width: size, alignment: .leading)
+        } else {
+            content.frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
 /// Card body without its own Button wrapper (for use inside NavigationLink).
 struct CoverCardBody: View {
     let coverURL: URL?
@@ -336,16 +353,16 @@ struct CoverCardBody: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .multilineTextAlignment(.leading)
                 .foregroundStyle(.primary)
-                .frame(maxWidth: flexibleWidth ? .infinity : size, alignment: .leading)
+                .modifier(CoverCardWidth(size: flexibleWidth ? nil : size))
             if let subtitle, !subtitle.isEmpty {
                 Text(subtitle)
                     .font(Theme.Typography.caption)
                     .lineLimit(1)
                     .foregroundStyle(.secondary)
-                    .frame(maxWidth: flexibleWidth ? .infinity : size, alignment: .leading)
+                    .modifier(CoverCardWidth(size: flexibleWidth ? nil : size))
             }
         }
-        .frame(maxWidth: flexibleWidth ? .infinity : size, alignment: .leading)
+        .modifier(CoverCardWidth(size: flexibleWidth ? nil : size))
         .contentShape(Rectangle())
         #if os(macOS)
         .modifier(ConditionalHover(enabled: onPlay != nil) { isHovering = $0 })

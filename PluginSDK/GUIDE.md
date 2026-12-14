@@ -160,7 +160,7 @@ CODA_PLUGIN_DEV_DIR=~/hello-music swift run
 | `net` | `coda.net.*` |
 | `storage` | `coda.storage` |
 | `secrets` | `coda.secrets`（读写自己的槽位） |
-| `ui.web` | `coda.ui.openWebSession` |
+| `ui.web` | `coda.ui.openWebSession`、`coda.ui.openPage` |
 | `files.pick` | `coda.files.pick` |
 
 没声明就调用会抛 `permission-denied`。其余 API 不需要权限。
@@ -452,7 +452,7 @@ module.exports.activate = function (coda) {
 
 ## 8. 登录与账号
 
-宿主负责登录界面、保存凭证（存于系统钥匙串）和多账号切换，插件负责与平台对话。目前登录窗口只支持**扫码**。
+宿主负责登录界面、保存凭证（存于系统钥匙串）和多账号切换，插件负责与平台对话。登录窗口支持**扫码**、**短信验证码**和**网页登录**，插件实现了哪几种就显示哪几种。
 
 ```js
 'auth@1': {
@@ -497,6 +497,30 @@ module.exports.activate = function (coda) {
 
 **会员。** `getMembership(credentials)` 返回 `{ name, isMember, profile }`。`name` 目前只识别 Coda 已有的名称：`汽水会员`、`波点会员`、`波点大会员`、`音乐包`、`黑胶VIP`、`黑胶SVIP`、`绿钻`、`豪华绿钻`、`超级会员`、`VIP会员`、`豪华VIP`、`超级VIP`、`非会员`、`会员状态未知`。其他名称显示为「会员状态未知」，`isMember: false` 显示为「非会员」。
 
+### 短信与网页登录
+
+同时实现 `sendSmsCode` 和 `smsLogin` 会出现「短信验证码」，实现 `webLogin` 会出现「网页登录」。三种方式可以只提供其中几种：
+
+```js
+async sendSmsCode({ phone, countryCode }) {          // phone 只含数字，countryCode 目前固定为 '86'
+  await requestCode(phone);
+  return { resendSeconds: 60 };                      // 多少秒后可以重发，默认 60
+},
+async smsLogin({ phone, countryCode, code }) {
+  return { credentials: { userid: '42', token: '…' }, nickname: '昵称' };
+},
+async webLogin() {
+  const { cookies } = await coda.ui.openWebSession({ url: 'https://example.com/login', finish: { cookie: 'session_id' } });
+  return { credentials: { userid: '42', token: cookies.find((c) => c.name === 'session_id').value } };
+},
+async cancelLogin() {},                              // 可选：用户换了登录方式或关掉登录页，清掉中间状态
+```
+
+- 这三个调用的时限是 10 分钟，可以在里面等用户完成平台的安全验证。
+- 失败时抛出带中文说明的错误，登录页会原样显示；抛 `cancelled` 则不显示。
+- 平台要求滑块等验证时，打开平台自己的网页让用户完成，不要模拟或绕过。
+- 返回的 `credentials` 与扫码登录完全一样，之后同样经过 `getProfile` 和 `restoreSession`。
+
 ### 网页验证
 
 `coda.ui.openWebSession` 会打开一个独立的网页窗口，等到指定 Cookie 出现或到达指定地址后关闭，并返回全部 Cookie。它可用于平台的安全验证等场景：
@@ -509,7 +533,27 @@ const { cookies, url } = await coda.ui.openWebSession({
 });
 ```
 
-用户取消时抛 `cancelled`。等待用户操作的时间也计入当前能力调用的时限，所以别在 20 秒的调用里等待长时间操作。
+`finish` 的几个条件满足任意一个即结束：出现 `cookie` 中的任一 Cookie；将要打开以 `urlPrefix` 开头的地址（该页不会真正载入，返回的 `url` 是完整地址，可从中取授权码）；用户点了 `button` 指定文字的按钮，用于没有明确结束标志的验证页。
+
+登录过程中打开时，网页盖在登录页上。用户取消时抛 `cancelled`。等待用户操作的时间也计入当前能力调用的时限：`webLogin`、`sendSmsCode`、`smsLogin` 有 10 分钟，其他调用只有 20 秒，别在里面等待长时间操作。
+
+### 后台网页
+
+有些平台的登录请求必须由它自己的网页组件发出。`coda.ui.openPage` 在后台打开一个隔离的网页（独立 Cookie，主页面只能停留在 `url` 的源），插件在里面执行脚本：
+
+```js
+const page = await coda.ui.openPage({ url: 'https://example.com/', fetchHosts: ['verify.example.com'] });
+const text = await page.evaluate('const r = await fetch(path); return await r.text();', { path: '/login/qrcode' });
+const cookies = await page.cookies();
+await page.close();
+```
+
+- `evaluate(script, args)` 把 `script` 当作异步函数体执行，`args` 的键就是参数名，返回值须能转成 JSON。`runScript('lib/x.js')` 执行插件包里的脚本文件。
+- `show({ title })` 把网页盖在登录页上，供用户完成平台的安全验证，`hide()` 收起；只能在登录页打开时使用。用户点「取消」时，网页的 `window` 会收到 `coda:dismiss` 事件。验证耗时可能超过一次能力调用的时限，应让它在后台进行，`checkLogin` 先返回 `scanned`。
+- 网页脚本要访问 `fetchHosts` 里的其他域名又受跨域限制时，用 `window.webkit.messageHandlers.codaFetch.postMessage({ url, method, headers, body })`，得到 `{ status, headers, body, url }`。请求带网页自己的 Cookie，不跟随重定向。
+- `url` 与 `fetchHosts` 的域名都要写进 `hosts`。
+- 系统可能在应用进入后台时结束网页进程，之后的调用抛 `page-lost`，此时 `load()` 重新载入（Cookie 保留）再继续。
+- 用完要 `close()`，登录取消时（`cancelQr`）也要关闭。
 
 ### 承接旧版本的登录
 

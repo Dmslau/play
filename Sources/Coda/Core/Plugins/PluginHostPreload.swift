@@ -410,6 +410,19 @@ enum PluginHostPreload {
   });
   const ui = freeze({
     openWebSession: function (options) { return host('ui.webSession', [options || {}]); },
+    openPage: function (options) {
+      return host('ui.openPage', [options || {}]).then(function (id) {
+        return freeze({
+          load: function () { return host('page.load', [id]); },
+          evaluate: function (script, args) { return host('page.evaluate', [id, String(script), args === undefined ? {} : safeJSON(args)]); },
+          runScript: function (path) { return host('page.runScript', [id, String(path)]); },
+          cookies: function () { return host('page.cookies', [id]); },
+          show: function (options) { return host('page.show', [id, options && options.title ? String(options.title) : null]); },
+          hide: function () { return host('page.hide', [id]); },
+          close: function () { return host('page.close', [id]).catch(function () {}); },
+        });
+      });
+    },
     openExternal: function (url) { return host('ui.openExternal', [String(url)]); },
     toast: function (text) { sync('ui.toast', String(text)); },
   });

@@ -9,6 +9,10 @@ final class NowPlayingManager {
 
     private weak var player: PlayerService?
     private var artworkTask: Task<Void, Never>?
+    #if os(iOS)
+    /// 动态封面补齐任务：缓存里还没有视频时，后台把这次查找跑完再挂一次。
+    private var motionArtworkTask: Task<Void, Never>?
+    #endif
     private var playbackStateCancellables: Set<AnyCancellable> = []
     private var info: [String: Any] = [:]
 
@@ -151,6 +155,14 @@ final class NowPlayingManager {
         refreshLikeState()
 
         artworkTask?.cancel()
+        #if os(iOS)
+        motionArtworkTask?.cancel()
+        motionArtworkTask = nil
+        // 不等静态封面：磁盘上已有视频就先挂上锁屏动态封面。
+        // 放在封面 URL 的判断之前，没有静态封面的歌也能有锁屏动效。
+        updateMotionArtwork(track: track, preview: nil)
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        #endif
         // 1024px: the lock screen's tap-to-fullscreen artwork presentation
         // needs high-resolution art to engage.
         guard let url = track.album.picUrl?.resizedImageURL(1024) else { return }
@@ -159,6 +171,9 @@ final class NowPlayingManager {
                 guard let self, !Task.isCancelled else { return }
                 let artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
                 self.info[MPMediaItemPropertyArtwork] = artwork
+                #if os(iOS)
+                self.updateMotionArtwork(track: track, preview: image)
+                #endif
                 MPNowPlayingInfoCenter.default().nowPlayingInfo = self.info
             }
             if let image = await ImageCache.shared.image(for: url, onCachedImage: apply) {
@@ -166,6 +181,32 @@ final class NowPlayingManager {
             }
         }
     }
+
+    #if os(iOS)
+    /// 挂上锁屏全屏动态封面（iOS 26 的 `MPMediaItemAnimatedArtwork`）。
+    /// 只用已经在磁盘上的视频，绝不在锁屏元数据里等网络；
+    /// 未命中时后台补齐，补到之后再挂一次，期间锁屏保持静态封面。
+    private func updateMotionArtwork(track: Track, preview: UIImage?) {
+        guard #available(iOS 26.0, *) else { return }
+        guard SettingsManager.shared.motionCoverEnabled else {
+            info[MPNowPlayingInfoProperty3x4AnimatedArtwork] = nil
+            return
+        }
+        if MotionCoverLockScreen.apply(to: &info, track: track, preview: preview) {
+            return
+        }
+        motionArtworkTask?.cancel()
+        motionArtworkTask = Task { [weak self] in
+            guard let self else { return }
+            // 查找本身不受取消影响；用户快速切歌时只是不再回写。
+            _ = await MotionCoverStore.shared.video(for: track)
+            guard !Task.isCancelled, self.player?.currentTrack?.id == track.id else { return }
+            if MotionCoverLockScreen.apply(to: &self.info, track: track, preview: preview) {
+                MPNowPlayingInfoCenter.default().nowPlayingInfo = self.info
+            }
+        }
+    }
+    #endif
 
     func updateElapsed(_ elapsed: TimeInterval, rate: Double) {
         info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = elapsed
@@ -177,6 +218,10 @@ final class NowPlayingManager {
     func clear() {
         artworkTask?.cancel()
         artworkTask = nil
+        #if os(iOS)
+        motionArtworkTask?.cancel()
+        motionArtworkTask = nil
+        #endif
         info = [:]
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         MPNowPlayingInfoCenter.default().playbackState = .stopped

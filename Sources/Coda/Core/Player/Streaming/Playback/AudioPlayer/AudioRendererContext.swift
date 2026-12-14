@@ -18,6 +18,12 @@ final class AudioRendererContext {
     let audioBuffer: AudioBuffer
     let inOutAudioBufferList: UnsafeMutablePointer<AudioBufferList>
 
+    /// What the engine pulls its input from. It needs its own storage: the time
+    /// pitch unit asks for more frames than the hardware does (512 for a 471
+    /// frame slice), so the input cannot be staged in the hardware's buffer.
+    let inputAudioBufferList: UnsafeMutablePointer<AudioBufferList>
+    let inputFrameCapacity: AVAudioFrameCount = maxFramesPerSlice * 4
+
     let packetsSemaphore = DispatchSemaphore(value: 0)
 
     let framesRequiredToStartPlaying: Double
@@ -43,6 +49,10 @@ final class AudioRendererContext {
         inOutAudioBufferList[0].mBuffers.mNumberChannels = canonicalStream.mChannelsPerFrame
         audioBuffer = inOutAudioBufferList[0].mBuffers
 
+        inputAudioBufferList = allocateBufferList(
+            dataByteSize: Int(inputFrameCapacity) * Int(canonicalStream.mBytesPerFrame))
+        inputAudioBufferList[0].mBuffers.mNumberChannels = canonicalStream.mChannelsPerFrame
+
         let bufferTotalFrameCount = UInt32(dataByteSize) / canonicalStream.mBytesPerFrame
 
         bufferContext = BufferContext(sizeInBytes: canonicalStream.mBytesPerFrame,
@@ -58,6 +68,8 @@ final class AudioRendererContext {
     func clean() {
         inOutAudioBufferList.deallocate()
         audioBuffer.mData?.deallocate()
+        inputAudioBufferList[0].mBuffers.mData?.deallocate()
+        inputAudioBufferList.deallocate()
     }
 
     /// Resets the `BufferContext`

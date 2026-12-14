@@ -12,6 +12,14 @@ struct PlatformLoginSessionTests {
         var cancels = 0
         var expires = false
         private var pending = false
+        var sent: [String] = []
+        var formsCancelled = 0
+        var signInError: Error?
+        override var methods: [Method] { [.qr, .sms, .web] }
+        override func cancelForm() { formsCancelled += 1 }
+        override func sendSmsCode(phone: String) async throws -> Int { sent.append(phone); return 42 }
+        override func signIn(phone: String, smsCode: String) async throws -> Confirmed { throw signInError ?? CancellationError() }
+        override func signInOnWeb() async throws -> Confirmed { throw signInError ?? CancellationError() }
         override var hasPendingCode: Bool { pending }
         override func discardPendingCode() { pending = false }
         override func cancel() { cancels += 1 }
@@ -104,5 +112,66 @@ struct PlatformLoginSessionTests {
         session.start(addsAccount: true)
         try await settle()
         #expect(fixture.made[1].codes == 1)
+    }
+
+    @Test func switchingToThePhoneFormKeepsTheCodeForLater() async throws {
+        let fixture = Fixture()
+        let session = fixture.session
+        _ = session.login(for: fixture.provider)
+        session.start(addsAccount: true)
+        try await settle()
+        let login = fixture.made[0]
+        session.select(.sms, addsAccount: true)
+        // Coming back from the Messages app must not start the QR loop.
+        session.start(addsAccount: true)
+        try await settle()
+        #expect(login.runs == 1)
+        session.select(.qr, addsAccount: true)
+        try await settle()
+        #expect(login.runs == 2)
+        #expect(login.codes == 1)
+        #expect(login.cancels == 0)
+        session.end()
+    }
+
+    @Test func thePhoneFormSendsOneCodeAndReportsFailures() async throws {
+        let fixture = Fixture()
+        let session = fixture.session
+        let login = try #require(session.login(for: fixture.provider) as? FakeLogin)
+        session.select(.sms, addsAccount: true)
+        login.phone = "12345"
+        session.sendSmsCode()
+        #expect(login.sent.isEmpty)
+        #expect(login.message != nil)
+        login.phone = "+86 138-0000-0000"
+        session.sendSmsCode()
+        session.sendSmsCode()
+        #expect(session.activity == .sendingCode)
+        try await settle()
+        #expect(login.sent == ["13800000000"])
+        #expect(session.activity == nil)
+        #expect(try #require(login.resendDate).timeIntervalSinceNow > 30)
+        login.smsCode = "123456"
+        login.signInError = PluginError.host("rejected", "wrong code")
+        session.signInWithSms(addsAccount: true)
+        try await settle()
+        #expect(login.message == "wrong code")
+        #expect(!session.isFinished)
+        // Closing the platform's page is not a failure.
+        session.select(.web, addsAccount: true)
+        login.signInError = PluginError.host("cancelled", "closed")
+        session.signInOnWeb(addsAccount: true)
+        try await settle()
+        #expect(login.message == nil)
+        #expect(session.activity == nil)
+    }
+
+    @Test func phoneNumbersAndCodes() {
+        #expect(PlatformQRLogin.mainlandPhone("138 0000 0000") == "13800000000")
+        #expect(PlatformQRLogin.mainlandPhone("+86 13800000000") == "13800000000")
+        #expect(PlatformQRLogin.mainlandPhone("008613800000000") == "13800000000")
+        for text in ["", "1380000000", "23800000000", "138000000001"] { #expect(PlatformQRLogin.mainlandPhone(text) == nil, "\(text)") }
+        #expect(PlatformQRLogin.smsCode("12 34 56") == "123456")
+        #expect(PlatformQRLogin.smsCode("12") == nil)
     }
 }

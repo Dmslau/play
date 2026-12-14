@@ -649,14 +649,16 @@ struct MainWindow: View {
 
     private var compactBottomChrome: some View {
         VStack(spacing: Theme.Layout.FloatingChrome.barSpacing) {
+            #if os(iOS)
+            IOSMiniPlayerBar(presentation: .legacyOverlay, transitionNamespace: compactPlayerNamespace)
+                .frame(height: Theme.Layout.FloatingChrome.miniPlayerHeight)
+                .padding(.horizontal, Theme.Layout.FloatingChrome.horizontalMargin)
+            #else
             IOSMiniPlayerBar(presentation: .legacyOverlay)
                 .frame(height: Theme.Layout.FloatingChrome.miniPlayerHeight)
                 .padding(.horizontal, Theme.Layout.FloatingChrome.horizontalMargin)
-                #if os(iOS)
-                .nowPlayingTransitionSource(in: compactPlayerNamespace)
-                #else
                 .modifier(NowPlayingZoomSourceReporter())
-                #endif
+            #endif
             GlassTabBar(items: IOSTab.barItems, selection: compactTabSelection, onReselect: popToRoot)
                 .frame(height: Theme.Layout.FloatingChrome.tabBarHeight)
                 .padding(.horizontal, Theme.Layout.FloatingChrome.horizontalMargin)

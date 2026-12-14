@@ -1,6 +1,6 @@
 import AVFoundation
 import XCTest
-@testable import DeckHarness
+@testable import CodaCore
 
 final class AudioSeekTests: XCTestCase {
     func testExactDurationDoesNotUseBitrateEstimate() throws {
@@ -32,6 +32,37 @@ final class AudioSeekTests: XCTestCase {
         for _ in 0..<12 { _ = render.inRender(inNumberFrames: 4096) }
         XCTAssertEqual(decoder.context.state.value, .bufferring)
         XCTAssertEqual(decoder.entry.framesPlayed, 0)
+    }
+
+    /// The time pitch unit asks for more input than the hardware wants output
+    /// (512 frames for a 471 frame slice); the surplus must not be written past
+    /// the hardware's buffer, which macOS 27 checks when it frees it.
+    func testEngineInputNeverOverrunsTheHardwareBuffer() throws {
+        let url = try XCTUnwrap(Bundle.module.url(forResource: "vbr", withExtension: "mp3", subdirectory: "Fixtures"))
+        let data = try Data(contentsOf: url)
+        let decoder = try Decoder(data: data, hint: kAudioFileMP3Type)
+        try decoder.feed(data)
+        decoder.context.setInternalState(to: .playing)
+        let render = AudioPlayerRenderProcessor(playerContext: decoder.context,
+            rendererContext: decoder.renderer,
+            outputAudioFormat: AVAudioFormat(commonFormat: .pcmFormatFloat32,
+                sampleRate: 44_100, channels: 2, interleaved: true)!.basicStreamDescription)
+        render.renderBlock = { frames, output, _ in
+            let input = render.inRender(inNumberFrames: 512)!
+            XCTAssertEqual(input.pointee.mBuffers.mDataByteSize, 512 * 8)
+            memcpy(output.pointee.mBuffers.mData, input.pointee.mBuffers.mData, Int(frames) * 8)
+            return .success
+        }
+        let bytes = 471 * 8
+        let hardware = UnsafeMutablePointer<UInt8>.allocate(capacity: 512 * 8)
+        defer { hardware.deallocate() }
+        memset(hardware, 0xAB, 512 * 8)
+        var list = AudioBufferList(mNumberBuffers: 1, mBuffers: AudioBuffer(
+            mNumberChannels: 2, mDataByteSize: UInt32(bytes), mData: hardware))
+        var flags = AudioUnitRenderActionFlags()
+        XCTAssertEqual(render.render(inNumberFrames: 471, ioData: &list, flags: &flags), noErr)
+        XCTAssertTrue((bytes..<512 * 8).allSatisfy { hardware[$0] == 0xAB })
+        XCTAssertEqual(decoder.entry.framesPlayed, 512)
     }
 
     func testSeekMatchesDecodedAudioForCBRAndVBRAndLossless() throws {

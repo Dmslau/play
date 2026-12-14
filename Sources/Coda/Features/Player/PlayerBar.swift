@@ -84,7 +84,7 @@ struct AdaptiveCapsulePlayerBar: View {
         }
         .frame(height: LandscapeChromeBar.height)
         .blocksTouchPassThrough(in: Capsule())
-        .modifier(FloatingGlassSurface(shape: Capsule(), interactive: true))
+        .modifier(FloatingGlassSurface(shape: Capsule(), interactive: true, isZoomSource: transitionNamespace != nil))
         .modifier(CapsuleZoomSource(namespace: transitionNamespace))
         .simultaneousGesture(expandGesture)
         #if os(iOS)
@@ -951,12 +951,14 @@ struct IPadMainColumnPlayerBar: View {
 /// Same shape and contrast rules on supported iPadOS versions; the OS only
 /// changes the material implementation.
 struct IPadFloatingSurface: ViewModifier {
+    var isZoomSource = false
+
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: Theme.Layout.iPadChromeCornerRadius, style: .continuous)
         // Sidebar, back button and dock all float over the page.
         content
             .blocksTouchPassThrough(in: shape)
-            .modifier(FloatingGlassSurface(shape: shape))
+            .modifier(FloatingGlassSurface(shape: shape, isZoomSource: isZoomSource))
     }
 }
 
@@ -966,7 +968,7 @@ struct IPadDockedPlayerBar: View {
 
     var body: some View {
         DockedPlayerBar()
-            .modifier(IPadFloatingSurface())
+            .modifier(IPadFloatingSurface(isZoomSource: transitionNamespace != nil))
             .nowPlayingTransitionSource(in: transitionNamespace)
             .accessibilityIdentifier("iPadPlayerDock")
     }

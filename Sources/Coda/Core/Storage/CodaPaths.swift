@@ -19,6 +19,11 @@ enum CodaPaths {
             .appendingPathComponent(CodaIdentity.namespace + "/images", isDirectory: true)
     }
 
+    /// Beside the image cache rather than inside it, which prunes by its own rules.
+    static var motionCovers: URL {
+        networkCache.appendingPathComponent("motion-covers", isDirectory: true)
+    }
+
     static var isOfflineUITest: Bool {
         #if DEBUG
         return Bundle.main.object(forInfoDictionaryKey: "CodaTestingDirectory") is String

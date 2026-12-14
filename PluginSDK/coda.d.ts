@@ -232,6 +232,13 @@ export interface Capabilities {
     createQr?(channel?: string): Promise<{ key: string; url?: string; imageBase64?: string; prompt?: string }>;
     checkLogin?(key: string): Promise<{ status: 'waiting' | 'scanned' | 'expired' | 'confirmed' | 'error'; credentials?: Record<string, string>; nickname?: string; message?: string }>;
     cancelQr?(key: string): Promise<void>;
+    /** Phone sign-in; offered when both are implemented. `phone` is digits only, `countryCode` e.g. `86`. */
+    sendSmsCode?(request: { phone: string; countryCode: string }): Promise<{ resendSeconds?: number } | void>;
+    smsLogin?(request: { phone: string; countryCode: string; code: string }): Promise<{ credentials: Record<string, string>; nickname?: string }>;
+    /** Signs in on the platform's own page, usually with `coda.ui.openWebSession`. */
+    webLogin?(): Promise<{ credentials: Record<string, string>; nickname?: string }>;
+    /** The user left the phone or web sign-in: drop what it kept. */
+    cancelLogin?(): Promise<void>;
     /** Coda restores a saved account: put these credentials in use. */
     restoreSession?(credentials: Record<string, string>): Promise<void>;
     /** Renews an expiring session and reports when to check next. */
@@ -515,7 +522,9 @@ export interface Coda {
   };
   ui: {
     /** A sign-in page in an isolated web view (needs `ui.web`). */
-    openWebSession(options: { url: string; title?: string; userAgent?: string; cookies?: Cookie[]; finish: { cookie?: string | string[]; urlPrefix?: string | string[] } }): Promise<{ url: string; cookies: Cookie[] }>;
+    openWebSession(options: { url: string; title?: string; userAgent?: string; cookies?: Cookie[]; finish: { cookie?: string | string[]; urlPrefix?: string | string[]; button?: string } }): Promise<{ url: string; cookies: Cookie[] }>;
+    /** A background web page in its own cookie jar (needs `ui.web`; `url` and `fetchHosts` must be in `hosts`). */
+    openPage(options: { url: string; userAgent?: string; fetchHosts?: string[] }): Promise<WebPage>;
     openExternal(url: string): Promise<void>;
     toast(text: string): void;
   };
@@ -523,6 +532,21 @@ export interface Coda {
   device: { platform: 'macos' | 'ios'; osVersion: string; appVersion: string; language: string; deviceId: string };
   i18n: { language(): string; text(key: string, values?: Record<string, string | number>): string };
   log: { debug(...args: any[]): void; info(...args: any[]): void; warn(...args: any[]): void; error(...args: any[]): void };
+}
+
+/** `coda.ui.openPage`. Calls fail with `page-lost` after the system ended the page's process (`load()` starts over), `cancelled` once closed. */
+export interface WebPage {
+  /** Loads `url` again; cookies stay. */
+  load(): Promise<void>;
+  /** Runs `script` as the body of an async function whose parameters are the names in `args`; returns a JSON value. */
+  evaluate(script: string, args?: Record<string, any>): Promise<any>;
+  /** Runs a `.js` file of the plugin package in the page. */
+  runScript(path: string): Promise<void>;
+  cookies(): Promise<Cookie[]>;
+  /** Shows the page over the sign-in page; the user closing it dispatches `coda:dismiss` on `window`. */
+  show(options?: { title?: string }): Promise<void>;
+  hide(): Promise<void>;
+  close(): Promise<void>;
 }
 
 /** The entry's export. May return a function called when the plugin stops. */

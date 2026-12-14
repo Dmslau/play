@@ -12,7 +12,7 @@
 | --- | --- |
 | 洛雪脚本并入「设置 → 插件」，作为兼容类型（§5.3、§8.1） | 未做。自定义音源仍是单独的设置页，由 `CustomAudioSource` 处理 |
 | `coda.events`、插件设置项 `settings@1`、`x.` 自定义能力以外的扩展点（§9） | 未做 |
-| 登录方式包含 `webLogin`、账号密码表单（§5.1） | 只有扫码；安全验证可用 `coda.ui.openWebSession` |
+| 登录方式包含 `webLogin`、账号密码表单（§5.1） | 只有扫码；安全验证可用 `coda.ui.openWebSession`，需要在平台网页里签名的登录用 `coda.ui.openPage` |
 | `sources[].mark.image`、`assets` | 不使用，图标用 `mark.glyph` |
 | `covers@1`、`coda.settingsSync@1` | 可声明，宿主不调用 |
 | 对拍工具放在 `Tests/PluginParity/`（§10.1） | 对照测试在迁移时与 Swift 适配器逐项比较，适配器删除后随之移除；录制的响应在 `coda-plugins/fixtures/` |
@@ -199,7 +199,7 @@ module.exports.activate = function (coda) {
 | `playback.audio@1` | `getAudioSource(song, quality)` | `playback`、`audioQualities` | 音质用 Coda 统一档位 id（见 [统一音质](unified-audio-quality.md)）；增加 `qualityOptions(song)`；返回值增加 `headers`、`format`、`encryption`（第 5.4 节统一解密入口） |
 | `reports@1` | `reportPlayback` | `playbackReporting` | — |
 | `lyrics@1` | `getLyrics`、`crossSource` | `lyrics` | 歌词可标 `encrypted: true`（`qrc` / `krc` / `lrcx`），由宿主经统一解密入口解开（第 5.4 节） |
-| `auth@1` | `getLoginStatus`、`logout`、`getLoginMethods`、`createQr`、`checkLogin`、`submitLoginForm` | `login`、`profile` | 增加 `webLogin` 登录方式（宿主开 WKWebView，第 7 节）；`getLoginStatus` 返回值增加会员快照 |
+| `auth@1` | `getLoginStatus`、`logout`、`getLoginMethods`、`createQr`、`checkLogin`、`submitLoginForm` | `login`、`profile` | 增加短信登录（`sendSmsCode`、`smsLogin`）与网页登录（`webLogin`，宿主开 WKWebView，第 7 节）；`getLoginStatus` 返回值增加会员快照 |
 | `library@1` | `getUserPlaylists`、`getLikedSongIds`、`getUserAlbums`、`getCloudCollection`、`getListeningRankCollections` | `userPlaylists`、`likedSongs`、`collectionAlbums`、`recentPlays` | 增加 `getRecentSongs`、`getFollowedArtists` |
 | `catalog@1` | `getPlaylistDetail`、`getPlaylistTracks`、`getAlbumDetail`、`getAlbumTracks`、`getArtistDetail`、`getArtistSongs`、`getArtistAlbums` | `playlistDetail`、`albumDetail`、`artistDetail`、`artistAlbums` | 增加 `getSimilarArtists`、`getSimilarSongs` |
 | `recommendations@1` | `getDailySongs`、`getPersonalFm`、`getRecommendedCollections`、`dislikeSong` | `dailySongs`、`personalFM`、`fmFeedback`、`recommendedPlaylists`、`recommendedSongs`、`recommendationFeedback` | 增加 `getIntelligenceList`（心动模式）、`getRadarPlaylists` |
@@ -309,7 +309,7 @@ enum ContentDecryption {
 | `coda.log` | 分级日志，进现有日志系统；凭据值不写日志 | 无 |
 | 全局补齐 | `setTimeout` / `setInterval`、`URL`、`URLSearchParams`、`TextEncoder` / `TextDecoder`、`atob` / `btoa`、`console` | 无 |
 
-`coda.ui.openWebSession` 覆盖现在所有直接用 WKWebView 的地方：QQ 音乐网页登录读 Cookie、汽水 passport 登录与安全验证（`QishuiSecurityVerificationView`）。
+`coda.ui.openWebSession` 覆盖现在所有直接用 WKWebView 的地方：QQ 音乐网页登录取回跳地址里的授权码，网易云网页登录读 Cookie；登录过程中打开的网页由登录页呈现，不经主窗口。`coda.ui.openPage({ url, userAgent, fetchHosts })` 是后台隔离网页，供插件执行脚本、读取 Cookie，必要时盖在登录页上显示；汽水 passport 登录由官方 bdms 组件在其中签名，缺少签名时平台扫码后返回 7 / 1049。
 
 ## 8. 安装与管理
 

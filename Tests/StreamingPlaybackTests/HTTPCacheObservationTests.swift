@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import DeckHarness
+@testable import CodaCore
 
 final class HTTPCacheObservationTests: XCTestCase {
     private func response(_ status: Int = 200, _ headers: [String: String]) -> HTTPURLResponse {

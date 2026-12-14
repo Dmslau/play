@@ -12,9 +12,8 @@ enum UnitDescriptions {
         #if os(iOS) || os(tvOS)
             desc.componentSubType = kAudioUnitSubType_RemoteIO
         #else
-            // HAL output, unlike DefaultOutput, can be pointed at a chosen
-            // device (`AudioPlayer.setOutputDevice`); it starts on the default.
-            desc.componentSubType = kAudioUnitSubType_HALOutput
+            // Follows the Mac's output by itself, also while playing.
+            desc.componentSubType = kAudioUnitSubType_DefaultOutput
         #endif
         desc.componentManufacturer = kAudioUnitManufacturer_Apple
         desc.componentFlags = 0
