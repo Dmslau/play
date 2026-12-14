@@ -1,5 +1,6 @@
 import Foundation
 import os.log
+import Security
 
 /// One imported LX Music custom-source script.
 struct CustomSource: Codable, Identifiable, Hashable, Sendable {
@@ -44,7 +45,10 @@ public final class CustomSourceStore: ObservableObject {
     }
 
     enum ImportError: LocalizedError {
-        case empty, tooLarge, notScript, invalidURL, download(Int, detail: String = "")
+        case empty, tooLarge, notScript, invalidURL
+        case download(Int, detail: String = "")
+        /// GitHub 接口限额用尽；`resetAt` 是限额重置时间（读得到响应头时才有）。
+        case rateLimited(resetAt: Date?)
 
         var errorDescription: String? {
             switch self {
@@ -54,6 +58,12 @@ public final class CustomSourceStore: ObservableObject {
             case .invalidURL: return String(localized: "请输入 http 或 https 链接")
             case .download(let status, let detail):
                 return detail.isEmpty ? String(localized: "下载失败（HTTP \(status)）") : detail
+            case .rateLimited(let resetAt):
+                guard let resetAt else {
+                    return String(localized: "GitHub 接口被限流，请切换到其它网络节点后重试，或开启并使用访问令牌")
+                }
+                let time = resetAt.formatted(.dateTime.hour().minute())
+                return String(localized: "GitHub 接口被限流，将于 \(time) 恢复；可切换网络节点重试，或开启并使用访问令牌")
             }
         }
     }
@@ -104,6 +114,41 @@ public final class CustomSourceStore: ObservableObject {
         }
     }
 
+    // MARK: - GitHub 访问令牌
+
+    /// 是否使用访问令牌。默认关闭，走匿名请求：GitHub 按出口 IP 每小时只给
+    /// 60 次，共享 IP 时很容易被限；填了令牌是按账号每小时 5000 次。
+    @Published private(set) var gitHubTokenEnabled: Bool = !GitHubTokenStore.read().isEmpty
+
+    /// 令牌只存在 Keychain，只用于请求头，不写日志、不进 UserDefaults。
+    @Published private(set) var gitHubToken: String = GitHubTokenStore.read()
+
+    var hasGitHubToken: Bool { !gitHubToken.isEmpty }
+
+    /// 脱敏展示：前 4 位 + 圆点 + 后 4 位。
+    var maskedGitHubToken: String {
+        guard !gitHubToken.isEmpty else { return "" }
+        guard gitHubToken.count > 10 else { return String(repeating: "•", count: gitHubToken.count) }
+        return "\(gitHubToken.prefix(4))••••••••\(gitHubToken.suffix(4))"
+    }
+
+    /// 开关：关闭时把已保存的令牌一并清掉，真正回到匿名请求。
+    func setGitHubTokenEnabled(_ enabled: Bool) {
+        gitHubTokenEnabled = enabled
+        guard !enabled else { return }
+        gitHubToken = ""
+        GitHubTokenStore.write("")
+    }
+
+    /// 保存或清除令牌；传空字符串表示清除，同时把开关关掉。
+    func saveGitHubToken(_ token: String) {
+        let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        gitHubToken = trimmed
+        GitHubTokenStore.write(trimmed)
+        gitHubTokenEnabled = !trimmed.isEmpty
+        RunLog.info(.source, trimmed.isEmpty ? "已清除 GitHub 访问令牌" : "已保存 GitHub 访问令牌（长度 \(trimmed.count)）")
+    }
+
     private enum Keys {
         static let subscribedRepos = "CodaCustomSourceSubscribedGitHubRepoURLs"
         static let enabledRepos = "CodaCustomSourceEnabledGitHubRepoURLs"
@@ -142,15 +187,20 @@ public final class CustomSourceStore: ObservableObject {
         guard shouldUpdate else { return }
         Task { @MainActor [weak self] in
             guard let self else { return }
-            await self.updateAllSubscriptions()
-            self.lastUpdateDate = Date()
+            let rateLimited = await self.updateAllSubscriptions()
+            // 被限流不算更新过：不记时间，下次启动立刻重试，而不是等满一天。
+            if !rateLimited { self.lastUpdateDate = Date() }
         }
     }
 
     /// 「立即更新音源」：手动触发一次完整更新。
     func updateNow() async {
-        await updateAllSubscriptions()
-        lastUpdateDate = Date()
+        let rateLimited = await updateAllSubscriptions()
+        if rateLimited {
+            RunLog.warning(.source, "本次更新因 GitHub 限流中断，未记录更新时间")
+        } else {
+            lastUpdateDate = Date()
+        }
     }
 
     /// 重新下载所有带 `sourceURL` 的已启用音源，按名字原地替换并保留启用状态。
@@ -182,10 +232,20 @@ public final class CustomSourceStore: ObservableObject {
     }
 
     /// 同时更新「按链接导入的音源」和「已订阅的 GitHub 仓库」。
-    func updateAllSubscriptions() async {
-        await withTaskGroup(of: Void.self) { group in
-            group.addTask { await self.updateAllEnabledSources() }
+    /// 返回是否因为 GitHub 限流而中断。
+    @discardableResult
+    func updateAllSubscriptions() async -> Bool {
+        return await withTaskGroup(of: Bool.self) { group in
+            group.addTask {
+                await self.updateAllEnabledSources()
+                return false
+            }
             group.addTask { await self.updateGitHubRepoSubscriptions() }
+            var rateLimited = false
+            for await hitLimit in group where hitLimit {
+                rateLimited = true
+            }
+            return rateLimited
         }
     }
 
@@ -226,29 +286,46 @@ public final class CustomSourceStore: ObservableObject {
     }
 
     /// 拉取所有「已订阅且启用」的仓库，把里面全部 `.js` 脚本导入为音源。
-    func updateGitHubRepoSubscriptions() async {
-        guard !enabledGitHubRepoURLs.isEmpty else { return }
+    /// 返回是否因为 GitHub 限流而中断。
+    @discardableResult
+    func updateGitHubRepoSubscriptions() async -> Bool {
+        guard !enabledGitHubRepoURLs.isEmpty else { return false }
         let urls = subscribedGitHubRepoURLs.filter { enabledGitHubRepoURLs.contains($0) }
-        guard !urls.isEmpty else { return }
+        guard !urls.isEmpty else { return false }
         var totalImported = 0
         var details: [String] = []
+        var rateLimited = false
+        var failedRepos = 0
         for url in urls {
             do {
                 let result = try await importGitHubRepo(url)
                 totalImported += result.count
                 details.append(contentsOf: result.details)
             } catch {
-                // 403 是 GitHub API 的速率限制，换分支也没用，直接停下。
-                if let importError = error as? ImportError, case .download(403, _) = importError {
-                    details.append("\(url)：\(error.localizedDescription)")
+                failedRepos += 1
+                details.append("\(url)：\(error.localizedDescription)")
+                // 限流时后面的仓库同样会被拒，不必继续白跑。
+                if let importError = error as? ImportError, case .rateLimited = importError {
+                    rateLimited = true
                     break
                 }
-                details.append("\(url)：\(error.localizedDescription)")
             }
+        }
+        if rateLimited {
+            // 明确写成「未完成」，不要让人误以为这次更新成功了。
+            lastUpdateResult = String(localized: "更新未完成：GitHub 接口被限流。可切换网络节点后重试，或开启并使用访问令牌。")
+                + (details.isEmpty ? "" : "\n" + details.joined(separator: "; "))
+            RunLog.warning(.source, "GitHub 音源仓库更新被限流中断：已导入 \(totalImported) 个音源")
+            return true
         }
         let summary = String(localized: "导入完成：共 \(totalImported) 个音源")
         lastUpdateResult = details.isEmpty ? summary : summary + "\n" + details.joined(separator: "; ")
-        RunLog.info(.source, "GitHub 音源仓库更新完成：\(totalImported) 个音源")
+        if failedRepos > 0 {
+            RunLog.warning(.source, "GitHub 音源仓库更新完成：\(totalImported) 个音源，\(failedRepos) 个仓库失败")
+        } else {
+            RunLog.info(.source, "GitHub 音源仓库更新完成：\(totalImported) 个音源")
+        }
+        return false
     }
 
     // MARK: - Import
@@ -488,7 +565,7 @@ public final class CustomSourceStore: ObservableObject {
     // MARK: - GitHub 仓库读取
 
     /// 读取 GitHub 仓库某个分支的文件树，返回所有 `.js` 文件的相对路径。
-    /// 403 通常是未登录的 API 速率限制，提示用户稍后或换网络再试。
+    /// 开了访问令牌就带上 Authorization，限额从按 IP 的每小时 60 次提到按账号的 5000 次。
     private func fetchGitHubJSTree(owner: String, repo: String, branch: String) async throws -> [String] {
         guard let apiURL = URL(string: "https://api.github.com/repos/\(owner)/\(repo)/git/trees/\(branch)?recursive=1") else {
             throw ImportError.invalidURL
@@ -496,12 +573,15 @@ public final class CustomSourceStore: ObservableObject {
         var request = URLRequest(url: apiURL, timeoutInterval: 60)
         request.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        if gitHubTokenEnabled, !gitHubToken.isEmpty {
+            request.setValue("Bearer \(gitHubToken)", forHTTPHeaderField: "Authorization")
+        }
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse else {
             throw ImportError.download(0, detail: String(localized: "获取 GitHub 文件树失败：无响应"))
         }
-        if http.statusCode == 403 {
-            throw ImportError.download(403, detail: String(localized: "GitHub API 速率限制（HTTP 403），请稍后再试或更换网络 IP 后重试"))
+        if http.statusCode == 403 || http.statusCode == 429 {
+            throw rateLimitError(http)
         }
         guard (200..<300).contains(http.statusCode) else {
             throw ImportError.download(http.statusCode, detail: String(localized: "获取 GitHub 文件树失败（HTTP \(http.statusCode)）"))
@@ -518,6 +598,25 @@ public final class CustomSourceStore: ObservableObject {
         }
     }
 
+    /// 把 403/429 分成「限流」和「仓库不可访问」两种情况。
+    /// 只有 `x-ratelimit-remaining` 为 0 或带 `retry-after` 才算限流，
+    /// 否则是私有仓库或权限问题，换分支、重试都没用。
+    private func rateLimitError(_ http: HTTPURLResponse) -> ImportError {
+        let remaining = http.value(forHTTPHeaderField: "x-ratelimit-remaining")
+        let retryAfter = http.value(forHTTPHeaderField: "retry-after")
+        guard remaining == "0" || retryAfter != nil else {
+            return .download(http.statusCode, detail: String(localized: "GitHub 拒绝了请求（HTTP \(http.statusCode)），请确认仓库是公开的"))
+        }
+        var resetAt: Date?
+        if let raw = http.value(forHTTPHeaderField: "x-ratelimit-reset"), let seconds = Double(raw) {
+            resetAt = Date(timeIntervalSince1970: seconds)
+        } else if let raw = retryAfter, let seconds = Double(raw) {
+            resetAt = Date().addingTimeInterval(seconds)
+        }
+        RunLog.warning(.source, "GitHub 接口被限流（\(gitHubTokenEnabled ? "使用访问令牌" : "匿名请求，每小时 60 次")）")
+        return .rateLimited(resetAt: resetAt)
+    }
+
     /// 从 raw.githubusercontent.com 下载单个 `.js` 脚本并导入。
     /// 返回导入的条数；脚本在加载阶段就被判定为不可用时撤回，不留无效音源。
     private func importGitHubJS(owner: String, repo: String, branch: String, path: String) async throws -> Int {
@@ -527,6 +626,10 @@ public final class CustomSourceStore: ObservableObject {
         }
         var request = URLRequest(url: rawURL, timeoutInterval: 60)
         request.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
+        // raw 域名不占 API 限额，但私有仓库同样需要令牌。
+        if gitHubTokenEnabled, !gitHubToken.isEmpty {
+            request.setValue("Bearer \(gitHubToken)", forHTTPHeaderField: "Authorization")
+        }
         let (data, response) = try await URLSession.shared.data(for: request)
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             return 0
@@ -588,5 +691,47 @@ public final class CustomSourceStore: ObservableObject {
             }
         }
         return (imported, details)
+    }
+}
+
+/// GitHub 访问令牌的 Keychain 存取。令牌只用来拼请求头，
+/// 不写日志、不进 UserDefaults、也不随音源配置一起导出。
+private enum GitHubTokenStore {
+    private static var service: String { CodaIdentity.keychainService("custom-source.github") }
+    private static let account = "token"
+
+    private static var query: [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: service,
+         kSecAttrAccount as String: account]
+    }
+
+    static func read() -> String {
+        var q = query
+        q[kSecReturnData as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(q as CFDictionary, &result) == errSecSuccess,
+              let data = result as? Data else { return "" }
+        return String(data: data, encoding: .utf8) ?? ""
+    }
+
+    static func write(_ value: String) {
+        guard !value.isEmpty else {
+            SecItemDelete(query as CFDictionary)
+            return
+        }
+        let data = Data(value.utf8)
+        var status = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        if status == errSecItemNotFound {
+            var q = query
+            q[kSecValueData as String] = data
+            q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            status = SecItemAdd(q as CFDictionary, nil)
+        }
+        if status != errSecSuccess {
+            Logger(subsystem: "wow.caicai.coda", category: "custom-source")
+                .error("GitHub token keychain write failed: \(status)")
+        }
     }
 }

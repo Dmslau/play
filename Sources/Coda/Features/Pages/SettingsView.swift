@@ -291,6 +291,8 @@ private struct GitHubRepoSubscriptionSection: View {
     @ObservedObject private var store = CustomSourceStore.shared
     @ObservedObject var presentation: CustomSourcesPresentation
     @State private var isUpdating = false
+    @State private var isEditingToken = false
+    @State private var tokenDraft = ""
 
     var body: some View {
         Section {
@@ -350,10 +352,61 @@ private struct GitHubRepoSubscriptionSection: View {
                         .foregroundStyle(.secondary)
                 }
             }
+
+            // 默认走匿名请求；开启后才需要填令牌。
+            Toggle("使用 GitHub 访问令牌", isOn: Binding(
+                get: { store.gitHubTokenEnabled },
+                set: { enabled in
+                    store.setGitHubTokenEnabled(enabled)
+                    if !enabled { isEditingToken = false; tokenDraft = "" }
+                }
+            ))
+
+            if store.gitHubTokenEnabled {
+                if store.hasGitHubToken && !isEditingToken {
+                    HStack {
+                        Text("令牌")
+                        Spacer()
+                        Text(store.maskedGitHubToken)
+                            .font(Theme.Typography.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                    }
+                    Button("更换令牌") {
+                        tokenDraft = ""
+                        isEditingToken = true
+                    }
+                    .modifier(AccountActionStyle())
+                    Button("清除令牌", role: .destructive) {
+                        store.saveGitHubToken("")
+                        tokenDraft = ""
+                        isEditingToken = false
+                    }
+                } else {
+                    SecureField("粘贴 GitHub 访问令牌（ghp_…）", text: $tokenDraft)
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        #endif
+                        .autocorrectionDisabled()
+                    Button("保存令牌") {
+                        store.saveGitHubToken(tokenDraft)
+                        tokenDraft = ""
+                        isEditingToken = false
+                    }
+                    .modifier(AccountActionStyle())
+                    .disabled(tokenDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    if store.hasGitHubToken {
+                        Button("取消") {
+                            tokenDraft = ""
+                            isEditingToken = false
+                        }
+                        .modifier(AccountActionStyle())
+                    }
+                }
+            }
         } header: {
             SettingsPageHeader("GitHub 音源仓库订阅")
         } footer: {
-            Text("输入一个公开的 GitHub 仓库链接进行订阅。订阅后只保存链接，不会立刻导入；点「立即更新音源」时才会把仓库里全部 .js 音源文件拉取并导入，之后每天启动时自动更新一次。")
+            Text("输入一个公开的 GitHub 仓库链接进行订阅。订阅后只保存链接，不会立刻导入；点「立即更新音源」时才会把仓库里全部 .js 音源文件拉取并导入，之后每天启动时自动更新一次。默认使用匿名请求，GitHub 按出口 IP 每小时只允许 60 次，多人共用网络时很容易被限流；更新被限流时可以先切换网络节点重试，或者开启并使用访问令牌（按账号每小时 5000 次）。令牌只保存在本机钥匙串里。")
         }
     }
 
