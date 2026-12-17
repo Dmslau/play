@@ -155,12 +155,19 @@ actor AIWash {
         }
         guard let firstRaw = raw.first else { return nil }
         let title = clean(firstRaw)
+            .replacingOccurrences(of: "歌名：", with: "")
+            .replacingOccurrences(of: "歌名:", with: "")
+            .trimmingCharacters(in: .whitespaces)
         // 模型偶尔会把解释文字整段吐出来，太长的当解析失败，别拿它去搜。
         guard !title.isEmpty, title.count <= 60 else { return nil }
 
         let artistText = raw.count > 1 ? clean(raw[1]) : ""
         let albumRaw = raw.count > 2 ? clean(raw[2]) : ""
-        let album = (albumRaw == "未知" || albumRaw == "无" || albumRaw.lowercased() == "unknown") ? "" : albumRaw
+        // 小模型常把「只输出一行」这类指令词当成专辑字段，宁可留空。
+        let junk = albumRaw == "未知" || albumRaw == "无"
+            || albumRaw.lowercased() == "unknown"
+            || albumRaw.contains("只输出") || albumRaw.count > 24
+        let album = junk ? "" : albumRaw
 
         var artists: [String] = []
         if !artistText.isEmpty {
