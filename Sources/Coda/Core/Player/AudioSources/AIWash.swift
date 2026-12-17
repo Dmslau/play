@@ -78,18 +78,24 @@ actor AIWash {
         }
     }
 
-    /// 设置页的「试一下」：不读缓存，把结果或失败原因原样交回去。
+    /// 设置页的「试一次」：不读缓存，把「实际发了什么」和结果一起交回去。
+    /// 第一行永远是这次真正用的地址、模型和 Key 状态，改错地址会原样显示出来。
     func probe(configuration: Configuration) async -> String {
         let started = Date()
-        let title = "Love Confession"
-        let artist = "Jay Chou"
-        switch await perform(title: title, artist: artist, album: "", configuration: configuration) {
+        let target = configuration.endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+        let model = configuration.model.trimmingCharacters(in: .whitespacesAndNewlines)
+        let key = configuration.key.trimmingCharacters(in: .whitespacesAndNewlines)
+        let keyInfo = key.isEmpty ? "Key 未填" : "Key \(key.prefix(6))… 共 \(key.count) 位"
+        let head = "POST \(target.isEmpty ? "(地址为空)" : target)  ·  \(model.isEmpty ? Self.defaultModel : model)  ·  \(keyInfo)"
+        let cost = { String(format: "%.2fs", Date().timeIntervalSince(started)) }
+
+        switch await perform(title: "Love Confession", artist: "Jay Chou", album: "", configuration: configuration) {
         case .success(let washed):
-            return "✓ \(title) / \(artist) → \(washed.title) / \(washed.artists.joined(separator: " / "))"
+            return head + "\n✓ → \(washed.title) / \(washed.artists.joined(separator: " / "))"
                 + (washed.album.isEmpty ? "" : " / \(washed.album)")
-                + "  \(String(format: "%.1fs", Date().timeIntervalSince(started)))"
+                + "   总耗时 \(cost())"
         case .failure(let reason):
-            return "✗ \(reason)  \(String(format: "%.1fs", Date().timeIntervalSince(started)))"
+            return head + "\n✗ \(reason)   总耗时 \(cost())"
         }
     }
 

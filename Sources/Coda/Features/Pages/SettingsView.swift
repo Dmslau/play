@@ -337,8 +337,9 @@ private struct AIWashSettingsSection: View {
 
                 if let summary = testSummary {
                     Text(summary)
-                        .font(.footnote)
+                        .font(.caption.monospaced())
                         .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
                 }
             }
         } header: {
