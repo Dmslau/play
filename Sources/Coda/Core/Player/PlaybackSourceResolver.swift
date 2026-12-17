@@ -154,7 +154,8 @@ enum PlaybackSourceResolver {
         PlaybackDiagnostics.note("resolve start \(PlaybackDiagnostics.name(track)) mode=\(mode.rawValue) wanted=\(wanted.rawValue)"
             + "\(goal.strict ? " strict" : "")\(goal.spatial ? " spatial" : "") "
             + "excluded=\(excluded.map(\.rawValue).sorted()) known=\(known.map { $0.error == nil ? "ok" : "failed" } ?? "none") "
-            + "purpose=\(purpose == .playback ? "playback" : "prefetch")")
+            + "purpose=\(purpose == .playback ? "playback" : "prefetch")"
+            + " aiWash=\(SettingsManager.shared.aiWashEnabled ? "on" : "off")")
         var resolution: Resolution
         switch mode {
         case .custom:
@@ -271,6 +272,9 @@ enum PlaybackSourceResolver {
             } else {
                 PlaybackDiagnostics.note("[AI洗歌] 没洗出结果，放弃（原因见上一条）")
             }
+        } else if !aiRetried, resolution.url == nil, resolution.external == nil,
+                  !SettingsManager.shared.aiWashEnabled {
+            PlaybackDiagnostics.note("[AI洗歌] 已关闭，没去洗（设置 › 自定义源管理 › AI 洗歌）")
         }
         let chosen: String
         if let external = resolution.external {

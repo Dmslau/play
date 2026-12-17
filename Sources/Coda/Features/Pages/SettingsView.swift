@@ -304,7 +304,7 @@ private struct AIWashSettingsSection: View {
                     .autocorrectionDisabled()
                     .keyboardType(.URL)
                     #endif
-                TextField("API Key（留空则不发送 Authorization）", text: $settings.aiWashKey)
+                TextField("API Key（必填，没有会被拒 401）", text: $settings.aiWashKey)
                     #if os(iOS)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
