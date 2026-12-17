@@ -249,6 +249,11 @@ final class SettingsManager: ObservableObject {
         static let audioCacheSizeMB = "settings.audioCacheSizeMB"
         static let audioCacheAutomatic = "settings.audioCacheAutomatic"
         static let disablesLyricsUIAutoHide = "settings.disablesLyricsUIAutoHide"
+        static let aiWashEnabled = "settings.aiWashEnabled"
+        static let aiWashEndpoint = "settings.aiWashEndpoint"
+        static let aiWashKey = "settings.aiWashKey"
+        static let aiWashModel = "settings.aiWashModel"
+        static let aiWashPrompt = "settings.aiWashPrompt"
     }
 
     /// The tier the current network asks for. Set by the network's slider;
@@ -259,6 +264,32 @@ final class SettingsManager: ObservableObject {
             UserDefaults.standard.set(audioQuality.rawValue, forKey: Keys.quality)
             storeActiveLevel()
         }
+    }
+
+    /// 所有音源都拿不到直链时，先用 AI 把歌名/歌手洗成国内平台的写法，再把全部音源重走一遍。
+    @Published var aiWashEnabled: Bool {
+        didSet {
+            RunLog.setting("AI 洗歌兜底", oldValue, aiWashEnabled)
+            UserDefaults.standard.set(aiWashEnabled, forKey: Keys.aiWashEnabled)
+        }
+    }
+
+    /// 完整的 chat/completions 地址，或只填 `https://host` 自动补路径。
+    @Published var aiWashEndpoint: String {
+        didSet { UserDefaults.standard.set(aiWashEndpoint, forKey: Keys.aiWashEndpoint) }
+    }
+
+    @Published var aiWashKey: String {
+        didSet { UserDefaults.standard.set(aiWashKey, forKey: Keys.aiWashKey) }
+    }
+
+    @Published var aiWashModel: String {
+        didSet { UserDefaults.standard.set(aiWashModel, forKey: Keys.aiWashModel) }
+    }
+
+    /// 留空就用内置提示词；`{title}` `{artist}` `{album}` 会被替换。
+    @Published var aiWashPrompt: String {
+        didSet { UserDefaults.standard.set(aiWashPrompt, forKey: Keys.aiWashPrompt) }
     }
 
     @Published var alwaysHighestAudioQuality: Bool {
@@ -526,6 +557,11 @@ final class SettingsManager: ObservableObject {
             alwaysHighestAudioQuality = true
         }
         preferSpatialAudio = defaults.bool(forKey: Keys.preferSpatialAudio)
+        aiWashEnabled = defaults.object(forKey: Keys.aiWashEnabled) as? Bool ?? true
+        aiWashEndpoint = defaults.string(forKey: Keys.aiWashEndpoint) ?? AIWash.defaultEndpoint
+        aiWashKey = defaults.string(forKey: Keys.aiWashKey) ?? ""
+        aiWashModel = defaults.string(forKey: Keys.aiWashModel) ?? AIWash.defaultModel
+        aiWashPrompt = defaults.string(forKey: Keys.aiWashPrompt) ?? AIWash.defaultPrompt
         playbackSourceMode = defaults.string(forKey: Keys.sourceMode).flatMap(PlaybackSourceMode.init) ?? .auto
         defaults.removeObject(forKey: Keys.autoPreferSource)
         downloadQuality = defaults.string(forKey: Keys.downloadQuality).flatMap(DownloadQuality.init) ?? .followPlayback

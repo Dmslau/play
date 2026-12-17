@@ -278,11 +278,87 @@ private struct CustomSourcesSettingsPage: View {
             SettingsPageForm {
                 CustomSourcesSection(presentation: presentation)
                 GitHubRepoSubscriptionSection(presentation: presentation)
+                AIWashSettingsSection()
             }
             .filePickerHost(fileImporter)
         }
         .modifier(CustomSourcesPresenter(presentation: presentation))
         .settingsPageTitle("自定义源管理")
+    }
+}
+
+/// AI 洗歌：所有音源都拿不到直链之后的最后一步。
+private struct AIWashSettingsSection: View {
+    @ObservedObject private var settings = SettingsManager.shared
+    @State private var isTesting = false
+    @State private var testSummary: String?
+
+    var body: some View {
+        Section {
+            Toggle("全部音源失败后用 AI 洗歌重试", isOn: $settings.aiWashEnabled)
+
+            if settings.aiWashEnabled {
+                TextField("API 地址", text: $settings.aiWashEndpoint, prompt: Text(AIWash.defaultEndpoint))
+                    #if os(iOS)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .keyboardType(.URL)
+                    #endif
+                TextField("API Key（留空则不发送 Authorization）", text: $settings.aiWashKey)
+                    #if os(iOS)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    #endif
+                TextField("模型", text: $settings.aiWashModel, prompt: Text(AIWash.defaultModel))
+                    #if os(iOS)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    #endif
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("提示词")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    TextEditor(text: $settings.aiWashPrompt)
+                        .font(.footnote)
+                        .frame(minHeight: 140)
+                }
+
+                Button {
+                    Task { await runTest() }
+                } label: {
+                    HStack {
+                        Text("用 Love Confession 试一下")
+                        Spacer()
+                        if isTesting { ProgressView() }
+                    }
+                }
+                .disabled(isTesting)
+
+                if let summary = testSummary {
+                    Text(summary)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        } header: {
+            Text("AI 洗歌")
+        } footer: {
+            Text("各平台和自定义源都没拿到直链时，先把歌名、歌手、专辑交给 AI 换成国内平台的标准写法——英文译名换回中文原名、繁体转简体、歌手用中文名——再把全部音源重走一遍。能正常播放的歌不会触发这一步。")
+        }
+    }
+
+    private func runTest() async {
+        isTesting = true
+        defer { isTesting = false }
+        let washed = await AIWash.shared.wash(
+            title: "Love Confession", artist: "Jay Chou", album: "",
+            configuration: AIWash.Configuration.current)
+        if let washed {
+            testSummary = "Love Confession / Jay Chou → \(washed.title) / \(washed.artists.joined(separator: " / "))"
+        } else {
+            testSummary = "没洗出来：检查 API 地址、Key、模型，或查看运行日志里的 AI 洗歌条目"
+        }
     }
 }
 

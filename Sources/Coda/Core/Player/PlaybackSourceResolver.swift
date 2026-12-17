@@ -145,7 +145,8 @@ enum PlaybackSourceResolver {
     /// serving the expected tier plays (`QualityRace`).
     static func resolve(_ track: Track, official known: Official? = nil,
                         excluding excluded: Set<AudioSourceID> = [],
-                        purpose: AudioSourceResolver.Purpose = .playback) async -> Resolution {
+                        purpose: AudioSourceResolver.Purpose = .playback,
+                        aiRetried: Bool = false) async -> Resolution {
         let goal = QualityRace.Goal.current
         let wanted = goal.wanted
         let mode = SettingsManager.shared.playbackSourceMode
@@ -225,6 +226,37 @@ enum PlaybackSourceResolver {
                         resolution.external = source
                         resolution.url = source.url
                     }
+                }
+            }
+        }
+        // 所有音源都没给出直链：让 AI 把歌名/歌手洗成国内平台的写法，再把全部音源重走一遍。
+        // 只在「一个都没成」时触发，能正常播的歌完全不受影响；只重试一次，不会来回打转。
+        if !aiRetried, resolution.external == nil, resolution.url == nil, !Task.isCancelled,
+           SettingsManager.shared.aiWashEnabled {
+            let artistNames = track.artistNames
+            if let washed = await AIWash.shared.wash(
+                title: track.name, artist: artistNames, album: track.album.name,
+                configuration: AIWash.Configuration.current),
+               !washed.title.isEmpty {
+                let changed = washed.title != track.name
+                    || washed.artists != track.artists.map(\.name)
+                    || (!washed.album.isEmpty && washed.album != track.album.name)
+                if changed {
+                    PlaybackDiagnostics.note("  AI 洗歌：\(track.name) / \(artistNames) → \(washed.title) / \(washed.artists.joined(separator: " / "))")
+                    let retry = await resolve(
+                        track.washed(title: washed.title, artists: washed.artists, album: washed.album),
+                        official: nil, excluding: excluded, purpose: purpose, aiRetried: true)
+                    resolution.attemptedSources.formUnion(retry.attemptedSources)
+                    resolution.failure.sources += retry.failure.sources
+                    if let external = retry.external {
+                        resolution.external = external
+                        resolution.url = external.url
+                    } else if let url = retry.url {
+                        resolution.url = url
+                        resolution.data = retry.data
+                        resolution.official = retry.official
+                    }
+                    PlaybackDiagnostics.note("  AI 洗歌重试：\(resolution.url == nil ? "仍未拿到直链" : "拿到直链")")
                 }
             }
         }
