@@ -230,12 +230,21 @@ enum PlaybackSourceResolver {
                 }
             }
         }
+        // 不管洗不洗，每次解析都留一行检查结果：能分出「没走到这里」「开关关了」「任务已取消」。
+        if !aiRetried {
+            PlaybackDiagnostics.note("[AI洗歌] 检查：开关=\(SettingsManager.shared.aiWashEnabled ? "开" : "关")"
+                + " 取消=\(Task.isCancelled ? "是" : "否")"
+                + " 直链=\(resolution.url == nil ? "无" : "有")"
+                + " 外部源=\(resolution.external == nil ? "无" : "有")")
+        }
+
         // 所有音源都没给出直链：让 AI 把歌名/歌手洗成国内平台的写法，再把全部音源重走一遍。
         // 只在「一个都没成」时触发，能正常播的歌完全不受影响；只重试一次，不会来回打转。
         if !aiRetried, resolution.external == nil, resolution.url == nil, !Task.isCancelled,
            SettingsManager.shared.aiWashEnabled {
             let artistNames = track.artistNames
             PlaybackDiagnostics.note("[AI洗歌] 全部音源都没给出直链，开始洗：\(track.name) / \(artistNames)")
+            ToastCenter.shared.show("音源都没找到，正在用 AI 换名字重试…")
             let washed = await AIWash.shared.wash(
                 title: track.name, artist: artistNames, album: track.album.name,
                 configuration: AIWash.Configuration.current)
