@@ -67,21 +67,46 @@ actor AIWash {
             PlaybackDiagnostics.note("[AI洗歌] 这首之前洗过没成功，跳过（重启 App 后再试）")
             return nil
         }
-
-        let settings = configuration
-        let endpoint = settings.endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !endpoint.isEmpty, let url = URL(string: endpoint) else {
-            PlaybackDiagnostics.note("[AI洗歌] 没填 API 地址，跳过")
-            misses.insert(cacheKey)
+        switch await perform(title: title, artist: artist, album: album, configuration: configuration) {
+        case .success(let washed):
+            cache[cacheKey] = washed
+            return washed
+        case .failure(let reason):
+            PlaybackDiagnostics.note("[AI洗歌] \(reason)")
+            if !reason.hasPrefix("请求失败") { misses.insert(cacheKey) }
             return nil
         }
-        if settings.key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !warnedMissingKey {
+    }
+
+    /// 设置页的「试一下」：不读缓存，把结果或失败原因原样交回去。
+    func probe(configuration: Configuration) async -> String {
+        let started = Date()
+        let title = "Love Confession"
+        let artist = "Jay Chou"
+        switch await perform(title: title, artist: artist, album: "", configuration: configuration) {
+        case .success(let washed):
+            return "✓ \(title) / \(artist) → \(washed.title) / \(washed.artists.joined(separator: " / "))"
+                + (washed.album.isEmpty ? "" : " / \(washed.album)")
+                + "  \(String(format: "%.1fs", Date().timeIntervalSince(started)))"
+        case .failure(let reason):
+            return "✗ \(reason)  \(String(format: "%.1fs", Date().timeIntervalSince(started)))"
+        }
+    }
+
+    /// 真发一次请求：成功是洗好的名字，失败是给人看的原因。
+    private func perform(title: String, artist: String, album: String,
+                         configuration: Configuration) async -> Result<Washed, String> {
+        let endpoint = configuration.endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !endpoint.isEmpty else { return .failure("没填 API 地址") }
+        guard let url = URL(string: endpoint) else { return .failure("API 地址不是合法 URL：\(endpoint)") }
+
+        let apiKey = configuration.key.trimmingCharacters(in: .whitespacesAndNewlines)
+        if apiKey.isEmpty, !warnedMissingKey {
             warnedMissingKey = true
             PlaybackDiagnostics.note("[AI洗歌] 没填 API Key：这项接口不带 Key 一般会被拒（401），请到设置里补上")
         }
-        let started = Date()
 
-        let prompt = settings.prompt.isEmpty ? Self.defaultPrompt : settings.prompt
+        let prompt = configuration.prompt.isEmpty ? Self.defaultPrompt : configuration.prompt
         let filled = prompt
             .replacingOccurrences(of: "{title}", with: title)
             .replacingOccurrences(of: "{artist}", with: artist)
@@ -91,51 +116,44 @@ actor AIWash {
         request.httpMethod = "POST"
         request.timeoutInterval = 8
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        let apiKey = settings.key.trimmingCharacters(in: .whitespacesAndNewlines)
         if !apiKey.isEmpty {
             request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
         }
-        let model = settings.model.trimmingCharacters(in: .whitespacesAndNewlines)
+        let model = configuration.model.trimmingCharacters(in: .whitespacesAndNewlines)
         let body: [String: Any] = [
             "model": model.isEmpty ? Self.defaultModel : model,
             "temperature": 0,
             "max_tokens": 120,
             "messages": [["role": "user", "content": filled]],
         ]
-        guard let payload = try? JSONSerialization.data(withJSONObject: body) else { return nil }
+        guard let payload = try? JSONSerialization.data(withJSONObject: body) else {
+            return .failure("请求体拼不出来")
+        }
         request.httpBody = payload
+
+        let started = Date()
+        func elapsed() -> String { String(format: "%.1fs", Date().timeIntervalSince(started)) }
 
         do {
             let (data, response) = try await URLSession.shared.data(for: request)
-            let elapsed = String(format: "%.1fs", Date().timeIntervalSince(started))
             if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-                let body = String(data: data.prefix(160), encoding: .utf8) ?? ""
-                PlaybackDiagnostics.note("[AI洗歌] 请求被拒：HTTP \(http.statusCode) \(body)（\(elapsed)）")
-                misses.insert(cacheKey)
-                return nil
+                let text = String(data: data.prefix(160), encoding: .utf8) ?? ""
+                return .failure("请求被拒：HTTP \(http.statusCode) \(text)（\(elapsed())）")
             }
             guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let choices = object["choices"] as? [[String: Any]],
                   let message = choices.first?["message"] as? [String: Any],
                   let text = message["content"] as? String else {
-                let body = String(data: data.prefix(160), encoding: .utf8) ?? ""
-                PlaybackDiagnostics.note("[AI洗歌] 返回结构不认识：\(body)（\(elapsed)）")
-                misses.insert(cacheKey)
-                return nil
+                let raw = String(data: data.prefix(160), encoding: .utf8) ?? ""
+                return .failure("返回结构不认识：\(raw)（\(elapsed())）")
             }
             guard let washed = Self.parse(text) else {
-                PlaybackDiagnostics.note("[AI洗歌] 返回看不懂：\(text.prefix(80))（\(elapsed)）")
-                misses.insert(cacheKey)
-                return nil
+                return .failure("返回看不懂：\(text.prefix(80))（\(elapsed())）")
             }
-            PlaybackDiagnostics.note("[AI洗歌] 洗：\(title) / \(artist) → \(washed.title) / \(washed.artists.joined(separator: "/"))（\(elapsed)）")
-            cache[cacheKey] = washed
-            return washed
+            PlaybackDiagnostics.note("[AI洗歌] 洗：\(title) / \(artist) → \(washed.title) / \(washed.artists.joined(separator: "/"))（\(elapsed())）")
+            return .success(washed)
         } catch {
-            // 网络抖动、超时不记入 misses：下次播放同一首时还值得再试一次。
-            let elapsed = String(format: "%.1fs", Date().timeIntervalSince(started))
-            PlaybackDiagnostics.note("[AI洗歌] 请求失败：\(error.localizedDescription)（\(elapsed)）")
-            return nil
+            return .failure("请求失败：\(error.localizedDescription)（\(elapsed())）")
         }
     }
 

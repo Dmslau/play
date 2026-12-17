@@ -328,7 +328,7 @@ private struct AIWashSettingsSection: View {
                     Task { await runTest() }
                 } label: {
                     HStack {
-                        Text("用 Love Confession 试一下")
+                        Text("用 Love Confession 试一次（真发请求，不走缓存）")
                         Spacer()
                         if isTesting { ProgressView() }
                     }
@@ -351,14 +351,8 @@ private struct AIWashSettingsSection: View {
     private func runTest() async {
         isTesting = true
         defer { isTesting = false }
-        let washed = await AIWash.shared.wash(
-            title: "Love Confession", artist: "Jay Chou", album: "",
-            configuration: AIWash.Configuration.current)
-        if let washed {
-            testSummary = "Love Confession / Jay Chou → \(washed.title) / \(washed.artists.joined(separator: " / "))"
-        } else {
-            testSummary = "没洗出来：检查 API 地址、Key、模型，或查看运行日志里的 AI 洗歌条目"
-        }
+        // 不读缓存，直接打一次，结果或失败原因原样显示（含耗时和 HTTP 码）。
+        testSummary = await AIWash.shared.probe(configuration: AIWash.Configuration.current)
     }
 }
 
