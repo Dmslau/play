@@ -58,7 +58,9 @@ actor AIWash {
 
     /// 洗一首歌。没配置、超时、返回看不懂，都返回 nil，调用方照常报失败。
     func wash(title: String, artist: String, album: String, configuration: Configuration) async -> Washed? {
-        let cacheKey = "\(title)|\(artist)|\(album)"
+        // 缓存按「地址 + 模型 + Key」分桶：改了任何一项设置，旧结果自动作废。
+        let bucket = "\(configuration.endpoint)|\(configuration.model)|\(configuration.key.count)|\(configuration.key.prefix(8))"
+        let cacheKey = "\(bucket)#\(title)|\(artist)|\(album)"
         if let hit = cache[cacheKey] {
             PlaybackDiagnostics.note("[AI洗歌] 用上次结果：\(title) / \(artist) → \(hit.title) / \(hit.artists.joined(separator: "/"))")
             return hit
