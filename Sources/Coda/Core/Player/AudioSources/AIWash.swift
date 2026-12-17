@@ -1,5 +1,4 @@
 import Foundation
-import os.log
 
 /// 最后一道兜底：正常音源（各平台官方 + 自定义源）全都拿不到直链时，
 /// 把歌名/歌手/专辑交给 AI 洗一遍——英文译名换回中文原名、繁体转简体、
@@ -55,20 +54,32 @@ actor AIWash {
 
     private var cache: [String: Washed] = [:]
     private var misses: Set<String> = []
-    private let log = Logger(subsystem: "wow.caicai.coda", category: "ai-wash")
+    private var warnedMissingKey = false
 
     /// 洗一首歌。没配置、超时、返回看不懂，都返回 nil，调用方照常报失败。
     func wash(title: String, artist: String, album: String, configuration: Configuration) async -> Washed? {
         let cacheKey = "\(title)|\(artist)|\(album)"
-        if let hit = cache[cacheKey] { return hit }
-        if misses.contains(cacheKey) { return nil }
+        if let hit = cache[cacheKey] {
+            PlaybackDiagnostics.note("[AI洗歌] 用上次结果：\(title) / \(artist) → \(hit.title) / \(hit.artists.joined(separator: "/"))")
+            return hit
+        }
+        if misses.contains(cacheKey) {
+            PlaybackDiagnostics.note("[AI洗歌] 这首之前洗过没成功，跳过（重启 App 后再试）")
+            return nil
+        }
 
         let settings = configuration
         let endpoint = settings.endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !endpoint.isEmpty, let url = URL(string: endpoint) else {
+            PlaybackDiagnostics.note("[AI洗歌] 没填 API 地址，跳过")
             misses.insert(cacheKey)
             return nil
         }
+        if settings.key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !warnedMissingKey {
+            warnedMissingKey = true
+            PlaybackDiagnostics.note("[AI洗歌] 没填 API Key：这项接口不带 Key 一般会被拒（401），请到设置里补上")
+        }
+        let started = Date()
 
         let prompt = settings.prompt.isEmpty ? Self.defaultPrompt : settings.prompt
         let filled = prompt
@@ -96,24 +107,34 @@ actor AIWash {
 
         do {
             let (data, response) = try await URLSession.shared.data(for: request)
+            let elapsed = String(format: "%.1fs", Date().timeIntervalSince(started))
             if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-                log.warning("AI 洗歌 HTTP \(http.statusCode)")
+                let body = String(data: data.prefix(160), encoding: .utf8) ?? ""
+                PlaybackDiagnostics.note("[AI洗歌] 请求被拒：HTTP \(http.statusCode) \(body)（\(elapsed)）")
                 misses.insert(cacheKey)
                 return nil
             }
             guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let choices = object["choices"] as? [[String: Any]],
                   let message = choices.first?["message"] as? [String: Any],
-                  let text = message["content"] as? String,
-                  let washed = Self.parse(text) else {
+                  let text = message["content"] as? String else {
+                let body = String(data: data.prefix(160), encoding: .utf8) ?? ""
+                PlaybackDiagnostics.note("[AI洗歌] 返回结构不认识：\(body)（\(elapsed)）")
                 misses.insert(cacheKey)
                 return nil
             }
+            guard let washed = Self.parse(text) else {
+                PlaybackDiagnostics.note("[AI洗歌] 返回看不懂：\(text.prefix(80))（\(elapsed)）")
+                misses.insert(cacheKey)
+                return nil
+            }
+            PlaybackDiagnostics.note("[AI洗歌] 洗：\(title) / \(artist) → \(washed.title) / \(washed.artists.joined(separator: "/"))（\(elapsed)）")
             cache[cacheKey] = washed
             return washed
         } catch {
             // 网络抖动、超时不记入 misses：下次播放同一首时还值得再试一次。
-            log.warning("AI 洗歌失败：\(error.localizedDescription)")
+            let elapsed = String(format: "%.1fs", Date().timeIntervalSince(started))
+            PlaybackDiagnostics.note("[AI洗歌] 请求失败：\(error.localizedDescription)（\(elapsed)）")
             return nil
         }
     }
@@ -134,7 +155,8 @@ actor AIWash {
         }
         guard let firstRaw = raw.first else { return nil }
         let title = clean(firstRaw)
-        guard !title.isEmpty else { return nil }
+        // 模型偶尔会把解释文字整段吐出来，太长的当解析失败，别拿它去搜。
+        guard !title.isEmpty, title.count <= 60 else { return nil }
 
         let artistText = raw.count > 1 ? clean(raw[1]) : ""
         let albumRaw = raw.count > 2 ? clean(raw[2]) : ""

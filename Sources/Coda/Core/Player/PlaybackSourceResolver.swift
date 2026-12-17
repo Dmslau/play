@@ -234,18 +234,26 @@ enum PlaybackSourceResolver {
         if !aiRetried, resolution.external == nil, resolution.url == nil, !Task.isCancelled,
            SettingsManager.shared.aiWashEnabled {
             let artistNames = track.artistNames
-            if let washed = await AIWash.shared.wash(
+            PlaybackDiagnostics.note("[AI洗歌] 全部音源都没给出直链，开始洗：\(track.name) / \(artistNames)")
+            let washed = await AIWash.shared.wash(
                 title: track.name, artist: artistNames, album: track.album.name,
-                configuration: AIWash.Configuration.current),
-               !washed.title.isEmpty {
-                let changed = washed.title != track.name
-                    || washed.artists != track.artists.map(\.name)
-                    || (!washed.album.isEmpty && washed.album != track.album.name)
+                configuration: AIWash.Configuration.current)
+            if let washed, !washed.title.isEmpty {
+                // 只认真实影响搜索的差异：空白、大小写不算，繁简和译名转换才算。
+                func normalized(_ value: String) -> String {
+                    value.lowercased().replacingOccurrences(of: " ", with: "")
+                }
+                let changed = normalized(washed.title) != normalized(track.name)
+                    || normalized(washed.artists.joined(separator: "/"))
+                        != normalized(track.artists.map(\.name).joined(separator: "/"))
                 if changed {
-                    PlaybackDiagnostics.note("  AI 洗歌：\(track.name) / \(artistNames) → \(washed.title) / \(washed.artists.joined(separator: " / "))")
+                    // 重搜期间所有音源日志自动带 [AI重搜]，出来就还原。
+                    let restore = PlaybackDiagnostics.prefix
+                    PlaybackDiagnostics.prefix = "[AI重搜] "
                     let retry = await resolve(
                         track.washed(title: washed.title, artists: washed.artists, album: washed.album),
                         official: nil, excluding: excluded, purpose: purpose, aiRetried: true)
+                    PlaybackDiagnostics.prefix = restore
                     resolution.attemptedSources.formUnion(retry.attemptedSources)
                     resolution.failure.sources += retry.failure.sources
                     if let external = retry.external {
@@ -256,8 +264,12 @@ enum PlaybackSourceResolver {
                         resolution.data = retry.data
                         resolution.official = retry.official
                     }
-                    PlaybackDiagnostics.note("  AI 洗歌重试：\(resolution.url == nil ? "仍未拿到直链" : "拿到直链")")
+                    PlaybackDiagnostics.note("[AI洗歌] 重搜结束：\(resolution.url == nil ? "仍然没有直链" : "拿到直链")")
+                } else {
+                    PlaybackDiagnostics.note("[AI洗歌] 洗出来的名字和原来一样，不重搜")
                 }
+            } else {
+                PlaybackDiagnostics.note("[AI洗歌] 没洗出结果，放弃（原因见上一条）")
             }
         }
         let chosen: String
