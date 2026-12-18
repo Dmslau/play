@@ -46,6 +46,11 @@ actor AIWash {
         }
     }
 
+    /// Result 的 Failure 必须满足 Error，不能用裸 String。
+    struct WashFailure: Error {
+        let reason: String
+    }
+
     struct Washed: Sendable {
         let title: String
         let artists: [String]
@@ -73,9 +78,9 @@ actor AIWash {
         case .success(let washed):
             cache[cacheKey] = washed
             return washed
-        case .failure(let reason):
-            PlaybackDiagnostics.note("[AI洗歌] \(reason)")
-            if !reason.hasPrefix("请求失败") { misses.insert(cacheKey) }
+        case .failure(let failure):
+            PlaybackDiagnostics.note("[AI洗歌] \(failure.reason)")
+            if !failure.reason.hasPrefix("请求失败") { misses.insert(cacheKey) }
             return nil
         }
     }
@@ -96,17 +101,17 @@ actor AIWash {
             return head + "\n✓ → \(washed.title) / \(washed.artists.joined(separator: " / "))"
                 + (washed.album.isEmpty ? "" : " / \(washed.album)")
                 + "   总耗时 \(cost())"
-        case .failure(let reason):
-            return head + "\n✗ \(reason)   总耗时 \(cost())"
+        case .failure(let failure):
+            return head + "\n✗ \(failure.reason)   总耗时 \(cost())"
         }
     }
 
     /// 真发一次请求：成功是洗好的名字，失败是给人看的原因。
     private func perform(title: String, artist: String, album: String,
-                         configuration: Configuration) async -> Result<Washed, String> {
+                         configuration: Configuration) async -> Result<Washed, WashFailure> {
         let endpoint = configuration.endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !endpoint.isEmpty else { return .failure("没填 API 地址") }
-        guard let url = URL(string: endpoint) else { return .failure("API 地址不是合法 URL：\(endpoint)") }
+        guard !endpoint.isEmpty else { return .failure(WashFailure(reason: "没填 API 地址")) }
+        guard let url = URL(string: endpoint) else { return .failure(WashFailure(reason: "API 地址不是合法 URL：\(endpoint)")) }
 
         let apiKey = configuration.key.trimmingCharacters(in: .whitespacesAndNewlines)
         if apiKey.isEmpty, !warnedMissingKey {
@@ -135,7 +140,7 @@ actor AIWash {
             "messages": [["role": "user", "content": filled]],
         ]
         guard let payload = try? JSONSerialization.data(withJSONObject: body) else {
-            return .failure("请求体拼不出来")
+            return .failure(WashFailure(reason: "请求体拼不出来"))
         }
         request.httpBody = payload
 
@@ -146,22 +151,22 @@ actor AIWash {
             let (data, response) = try await URLSession.shared.data(for: request)
             if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
                 let text = String(data: data.prefix(160), encoding: .utf8) ?? ""
-                return .failure("请求被拒：HTTP \(http.statusCode) \(text)（\(elapsed())）")
+                return .failure(WashFailure(reason: "请求被拒：HTTP \(http.statusCode) \(text)（\(elapsed())）"))
             }
             guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let choices = object["choices"] as? [[String: Any]],
                   let message = choices.first?["message"] as? [String: Any],
                   let text = message["content"] as? String else {
                 let raw = String(data: data.prefix(160), encoding: .utf8) ?? ""
-                return .failure("返回结构不认识：\(raw)（\(elapsed())）")
+                return .failure(WashFailure(reason: "返回结构不认识：\(raw)（\(elapsed())）"))
             }
             guard let washed = Self.parse(text) else {
-                return .failure("返回看不懂：\(text.prefix(80))（\(elapsed())）")
+                return .failure(WashFailure(reason: "返回看不懂：\(text.prefix(80))（\(elapsed())）"))
             }
             PlaybackDiagnostics.note("[AI洗歌] 洗：\(title) / \(artist) → \(washed.title) / \(washed.artists.joined(separator: "/"))（\(elapsed())）")
             return .success(washed)
         } catch {
-            return .failure("请求失败：\(error.localizedDescription)（\(elapsed())）")
+            return .failure(WashFailure(reason: "请求失败：\(error.localizedDescription)（\(elapsed())）"))
         }
     }
 
