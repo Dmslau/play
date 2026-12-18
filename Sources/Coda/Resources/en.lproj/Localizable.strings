@@ -514,7 +514,9 @@
 "同步" = "Sync";
 "杂项" = "Miscellaneous";
 "实验性功能" = "Experimental";
-"每张专辑的视频约 10 MB，仅下载一次，低数据模式下不下载。匹配不到时显示静态封面。" = "About 10 MB of video per album, downloaded once and never in Low Data Mode. The still cover shows when there is no match.";
+"每张专辑的视频约 10 MB，仅下载一次，低数据模式下不下载。匹配不到时显示静态封面。「强制锁屏全屏封面」不下载视频，只取歌曲现有的封面图上下模糊延伸，需要 iOS 26 及以上。" = "About 10 MB of video per album, downloaded once and never in Low Data Mode. The still cover shows when there is no match. Force Full-Screen Lock Screen Artwork downloads no video: it just blurs and extends the song's existing cover above and below. Requires iOS 26 or later.";
+"强制锁屏全屏封面" = "Force Full-Screen Lock Screen Artwork";
+"把当前歌曲的方形封面上下用模糊渐变补成竖图，在锁屏上全屏显示；不看系统「减弱动态效果」" = "Blurs and extends the square album artwork above and below into a tall image and shows it full screen on the Lock Screen, even with Reduce Motion turned on";
 "动态封面" = "Motion Covers";
 "用歌名、歌手与专辑名在 Apple Music 网页匹配动态封面，在播放页大封面中全屏显示" = "Finds motion artwork on Apple Music's website by song, artist and album, and fills the player's artwork page with it";
 "播放页常亮" = "Keep Screen On in Player";

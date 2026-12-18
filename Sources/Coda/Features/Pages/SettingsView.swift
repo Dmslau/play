@@ -221,10 +221,11 @@ private struct GeneralSettingsPage: View {
             if UIDevice.current.userInterfaceIdiom == .phone {
                 Section {
                     toggle("动态封面", detail: "用歌名、歌手与专辑名在 Apple Music 网页匹配动态封面，在播放页大封面中全屏显示", isOn: $settings.motionCoverEnabled)
+                    toggle("强制锁屏全屏封面", detail: "把当前歌曲的方形封面上下用模糊渐变补成竖图，在锁屏上全屏显示；不看系统「减弱动态效果」", isOn: $settings.forceFullScreenLockArtworkEnabled)
                 } header: {
                     Text("实验性功能")
                 } footer: {
-                    Text("每张专辑的视频约 10 MB，仅下载一次，低数据模式下不下载。匹配不到时显示静态封面。")
+                    Text("每张专辑的视频约 10 MB，仅下载一次，低数据模式下不下载。匹配不到时显示静态封面。「强制锁屏全屏封面」不下载视频，只取歌曲现有的封面图上下模糊延伸，需要 iOS 26 及以上。")
                 }
             }
             Section {

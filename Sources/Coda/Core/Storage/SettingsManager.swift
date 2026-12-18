@@ -237,6 +237,7 @@ final class SettingsManager: ObservableObject {
         ]
         #if os(iOS)
         static let motionCover = "settings.motionCover"
+        static let forceFullScreenLockArtwork = "settings.forceFullScreenLockArtwork"
         static let keepNowPlayingAwake = "settings.keepNowPlayingAwake"
         static let mixWithOtherApps = "settings.mixWithOtherApps"
         static let shakeToRotate = "settings.shakeToRotate"
@@ -467,6 +468,12 @@ final class SettingsManager: ObservableObject {
         didSet { RunLog.setting("动态封面", oldValue, motionCoverEnabled); UserDefaults.standard.set(motionCoverEnabled, forKey: Keys.motionCover) }
     }
 
+    /// 强制锁屏全屏封面：把方形静态封面上下用模糊渐变补成 3:4 竖图，
+    /// 挂到锁屏的全屏封面位置。不依赖「动态封面」开关，也不看系统「减弱动态效果」。
+    @Published var forceFullScreenLockArtworkEnabled: Bool {
+        didSet { RunLog.setting("强制锁屏全屏封面", oldValue, forceFullScreenLockArtworkEnabled); UserDefaults.standard.set(forceFullScreenLockArtworkEnabled, forKey: Keys.forceFullScreenLockArtwork) }
+    }
+
     /// Shake the device to flip between portrait and landscape, even with
     /// the system orientation lock on.
     @Published var shakeToRotate: Bool {
@@ -558,6 +565,7 @@ final class SettingsManager: ObservableObject {
         keepNowPlayingAwake = defaults.bool(forKey: Keys.keepNowPlayingAwake)
         mixWithOtherApps = defaults.bool(forKey: Keys.mixWithOtherApps)
         motionCoverEnabled = defaults.bool(forKey: Keys.motionCover)
+        forceFullScreenLockArtworkEnabled = defaults.bool(forKey: Keys.forceFullScreenLockArtwork)
         shakeToRotate = defaults.bool(forKey: Keys.shakeToRotate)
         #endif
         desktopLyricsCentered = defaults.object(forKey: Keys.desktopLyricsCentered) as? Bool ?? false

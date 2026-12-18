@@ -9,6 +9,10 @@ final class NowPlayingManager {
 
     private weak var player: PlayerService?
     private var artworkTask: Task<Void, Never>?
+    #if os(iOS)
+    /// 已加载的当前歌曲静态封面（方形），用来在开关切换时立刻重建锁屏全屏封面。
+    private var loadedCover: PlatformImage?
+    #endif
     private var playbackStateCancellables: Set<AnyCancellable> = []
     private var info: [String: Any] = [:]
 
@@ -122,6 +126,17 @@ final class NowPlayingManager {
                 }
             }
             .store(in: &playbackStateCancellables)
+
+        #if os(iOS)
+        // 切换「强制锁屏全屏封面」开关后立刻生效，不用等换歌。
+        SettingsManager.shared.$forceFullScreenLockArtworkEnabled
+            .dropFirst()
+            .removeDuplicates()
+            .sink { [weak self] _ in
+                Task { @MainActor in self?.refreshLockScreenArtwork() }
+            }
+            .store(in: &playbackStateCancellables)
+        #endif
     }
 
     /// Reflects the current track's hearted state on the like command.
@@ -151,6 +166,9 @@ final class NowPlayingManager {
         refreshLikeState()
 
         artworkTask?.cancel()
+        #if os(iOS)
+        loadedCover = nil
+        #endif
         // 1024px: the lock screen's tap-to-fullscreen artwork presentation
         // needs high-resolution art to engage.
         guard let url = track.album.picUrl?.resizedImageURL(1024) else { return }
@@ -159,6 +177,10 @@ final class NowPlayingManager {
                 guard let self, !Task.isCancelled else { return }
                 let artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
                 self.info[MPMediaItemPropertyArtwork] = artwork
+                #if os(iOS)
+                self.loadedCover = image
+                self.applyLockScreenArtwork(for: track, cover: image)
+                #endif
                 MPNowPlayingInfoCenter.default().nowPlayingInfo = self.info
             }
             if let image = await ImageCache.shared.image(for: url, onCachedImage: apply) {
@@ -166,6 +188,52 @@ final class NowPlayingManager {
             }
         }
     }
+
+    #if os(iOS)
+    /// 开关切换后重建当前歌曲的锁屏全屏封面。
+    private func refreshLockScreenArtwork() {
+        guard let track = player?.currentTrack else { return }
+        RunLog.info(.playback, "锁屏全屏封面：开关切换 开启=\(SettingsManager.shared.forceFullScreenLockArtworkEnabled) 已加载封面=\(loadedCover != nil)")
+        applyLockScreenArtwork(for: track, cover: loadedCover)
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    }
+
+    /// 强制锁屏全屏封面（iOS 26+）：把方形静态封面上下补成 3:4 竖图，作为
+    /// `MPMediaItemAnimatedArtwork` 的预览图挂到 nowPlayingInfo。
+    /// 不提供视频，系统显示的就是这张静态图，所以「减弱动态效果」开或关都一样。
+    private func applyLockScreenArtwork(for track: Track, cover: PlatformImage?) {
+        guard #available(iOS 26.0, *) else { return }
+        let enabled = SettingsManager.shared.forceFullScreenLockArtworkEnabled
+        guard enabled, let cover else {
+            if info[MPNowPlayingInfoProperty3x4AnimatedArtwork] != nil {
+                info[MPNowPlayingInfoProperty3x4AnimatedArtwork] = nil
+                RunLog.info(.playback, "锁屏全屏封面：已移除（开关=\(enabled) 封面=\(cover != nil)）")
+            }
+            return
+        }
+        guard MPNowPlayingInfoCenter.supportedAnimatedArtworkKeys.contains(MPNowPlayingInfoProperty3x4AnimatedArtwork) else {
+            RunLog.info(.playback, "锁屏全屏封面：当前设备不支持 3:4 封面键")
+            return
+        }
+        let key = track.album.picUrl?.resizedImageURL(1024)?.absoluteString ?? track.album.name
+        let image = FullScreenLockArtwork.image(for: cover, key: key)
+        let artworkID = "fullscreen-\(key)-\(Int(image.size.width))x\(Int(image.size.height))"
+        RunLog.info(.playback, "锁屏全屏封面：挂载 3:4 静态图 \(Int(image.size.width))x\(Int(image.size.height)) 曲目=\(track.id)")
+        let artwork = MPMediaItemAnimatedArtwork(
+            artworkID: artworkID,
+            previewImageRequestHandler: { requested, completion in
+                RunLog.info(.playback, "锁屏全屏封面：系统请求预览图 \(Int(requested.width))x\(Int(requested.height))")
+                completion(image)
+            },
+            videoAssetFileURLRequestHandler: { requested, completion in
+                // 静态封面：不提供视频，系统会一直显示预览图。
+                RunLog.info(.playback, "锁屏全屏封面：系统请求视频 \(Int(requested.width))x\(Int(requested.height))（静态封面，无视频）")
+                completion(nil)
+            }
+        )
+        info[MPNowPlayingInfoProperty3x4AnimatedArtwork] = artwork
+    }
+    #endif
 
     func updateElapsed(_ elapsed: TimeInterval, rate: Double) {
         info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = elapsed
@@ -177,6 +245,9 @@ final class NowPlayingManager {
     func clear() {
         artworkTask?.cancel()
         artworkTask = nil
+        #if os(iOS)
+        loadedCover = nil
+        #endif
         info = [:]
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         MPNowPlayingInfoCenter.default().playbackState = .stopped
