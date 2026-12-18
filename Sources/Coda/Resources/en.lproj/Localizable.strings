@@ -837,7 +837,11 @@
 "这个仓库已经订阅了" = "This repository is already subscribed";
 "已添加 GitHub 音源仓库订阅" = "GitHub source repository subscribed";
 "取消订阅" = "Unsubscribe";
-"输入一个公开的 GitHub 仓库链接进行订阅。订阅后只保存链接，不会立刻导入；点「立即更新音源」时才会把仓库里全部 .js 音源文件拉取并导入，之后每天启动时自动更新一次。默认使用匿名请求，GitHub 按出口 IP 每小时只允许 60 次，多人共用网络时很容易被限流；更新被限流时可以先切换网络节点重试，或者开启并使用访问令牌（按账号每小时 5000 次）。令牌只保存在本机钥匙串里。" = "Subscribe to a public GitHub repository by link. Subscribing only stores the link; its .js sources are downloaded when you tap Update Sources Now, then refreshed once a day at launch. Requests are anonymous by default: GitHub allows 60 per hour per IP address, which is easily exhausted on a shared network. If an update is rate limited, switch networks and retry, or turn on and use an access token (5,000 per hour per account). The token is stored only in this device's keychain.";
+"输入一个公开的 GitHub 仓库链接进行订阅。订阅后只保存链接，不会立刻导入；点「立即更新音源」时才会把仓库里全部 .js 音源文件拉取并导入，之后每天启动时自动更新一次。默认使用匿名请求，GitHub 按出口 IP 每小时只允许 60 次，多人共用网络时很容易被限流；更新被限流时可以先切换网络节点重试，或者开启并使用访问令牌（按账号每小时 5000 次）。令牌只保存在本机钥匙串里。开启「更新时清空并覆盖全部音源」后，每次更新（含启动时的自动更新）会先删除本机全部音源（包括手动添加的），再只按已启用的仓库重新导入；只要有任一仓库取不到文件列表，本次就不会删除任何音源。" = "Subscribe to a public GitHub repository by link. Subscribing only stores the link; its .js sources are downloaded when you tap Update Sources Now, then refreshed once a day at launch. Requests are anonymous by default: GitHub allows 60 per hour per IP address, which is easily exhausted on a shared network. If an update is rate limited, switch networks and retry, or turn on and use an access token (5,000 per hour per account). The token is stored only in this device's keychain. With Clear and replace all sources on update turned on, every update (including the daily automatic one at launch) first deletes every local source, including manually added ones, then re-imports only from the enabled repositories. If any repository's file list cannot be fetched, no local source is deleted that time.";
+/* Clear and replace all sources on update */
+"更新时清空并覆盖全部音源" = "Clear and replace all sources on update";
+"更新未完成，本地音源保持不变。" = "Update incomplete; local sources were left unchanged.";
+"分支里没有可导入的 .js 音源脚本" = "No importable .js sources in this branch";
 /* GitHub access token */
 "使用 GitHub 访问令牌" = "Use a GitHub access token";
 "令牌" = "Token";

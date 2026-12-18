@@ -100,6 +100,14 @@ public final class CustomSourceStore: ObservableObject {
         }
     }
 
+    /// 更新仓库时是否先清空本机全部音源再按仓库重建，让本地音源与已启用的仓库完全一致。
+    /// 默认关闭：只按 `@name` 覆盖同名音源，仓库里删掉的文件仍会留在本地。
+    @Published var forceReplaceOnRepoUpdate: Bool = false {
+        didSet {
+            UserDefaults.standard.set(forceReplaceOnRepoUpdate, forKey: Keys.forceReplaceOnRepoUpdate)
+        }
+    }
+
     /// 最后一次更新的结果提示，供设置页展示。
     @Published var lastUpdateResult: String?
 
@@ -153,6 +161,7 @@ public final class CustomSourceStore: ObservableObject {
         static let subscribedRepos = "CodaCustomSourceSubscribedGitHubRepoURLs"
         static let enabledRepos = "CodaCustomSourceEnabledGitHubRepoURLs"
         static let lastUpdateDate = "CodaCustomSourceLastUpdateDate"
+        static let forceReplaceOnRepoUpdate = "CodaCustomSourceForceReplaceOnRepoUpdate"
     }
 
     init(fileURL: URL = CodaDirectories.applicationSupport("CustomSources").appendingPathComponent("sources.json")) {
@@ -164,6 +173,7 @@ public final class CustomSourceStore: ObservableObject {
         subscribedGitHubRepoURLs = UserDefaults.standard.stringArray(forKey: Keys.subscribedRepos) ?? []
         enabledGitHubRepoURLs = Set(UserDefaults.standard.stringArray(forKey: Keys.enabledRepos) ?? [])
         lastUpdateDate = UserDefaults.standard.object(forKey: Keys.lastUpdateDate) as? Date
+        forceReplaceOnRepoUpdate = UserDefaults.standard.bool(forKey: Keys.forceReplaceOnRepoUpdate)
     }
 
     /// Enabled sources first, each group keeping its relative order.
@@ -235,6 +245,11 @@ public final class CustomSourceStore: ObservableObject {
     /// 返回是否因为 GitHub 限流而中断。
     @discardableResult
     func updateAllSubscriptions() async -> Bool {
+        // 强制覆盖模式：不单独更新按链接导入的音源，直接清空本机音源后只从已启用的仓库重建。
+        if forceReplaceOnRepoUpdate,
+           subscribedGitHubRepoURLs.contains(where: { enabledGitHubRepoURLs.contains($0) }) {
+            return await rebuildAllSourcesFromRepos()
+        }
         return await withTaskGroup(of: Bool.self) { group in
             group.addTask {
                 await self.updateAllEnabledSources()
@@ -325,6 +340,58 @@ public final class CustomSourceStore: ObservableObject {
         } else {
             RunLog.info(.source, "GitHub 音源仓库更新完成：\(totalImported) 个音源")
         }
+        return false
+    }
+
+    /// 强制覆盖模式：先把所有已启用仓库的文件树取回来，全部成功后再清空本机全部音源，
+    /// 然后只按这些文件树重新导入，使本地音源与已启用的仓库完全一致。
+    /// 只要有任何一个仓库取不到文件列表（含被限流），本次就不删除任何本地音源。
+    /// 返回是否因为 GitHub 限流而中断。
+    private func rebuildAllSourcesFromRepos() async -> Bool {
+        let urls = subscribedGitHubRepoURLs.filter { enabledGitHubRepoURLs.contains($0) }
+        guard !urls.isEmpty else { return false }
+
+        // 第一步：先把每个仓库的文件树拿到手。失败就原样保留本地音源。
+        var plans: [(owner: String, repo: String, branch: String, paths: [String])] = []
+        for url in urls {
+            do {
+                let (owner, repo) = try parseGitHubRepo(url)
+                let tree = try await resolveGitHubTree(owner: owner, repo: repo)
+                plans.append((owner, repo, tree.branch, tree.paths))
+            } catch {
+                let reason = "\(url)：\(error.localizedDescription)"
+                if let importError = error as? ImportError, case .rateLimited = importError {
+                    lastUpdateResult = String(localized: "更新未完成：GitHub 接口被限流。可切换网络节点后重试，或开启并使用访问令牌。")
+                        + "\n" + reason
+                    RunLog.warning(.source, "强制覆盖更新被限流中断，本地音源保持不变：\(url)")
+                    return true
+                }
+                lastUpdateResult = String(localized: "更新未完成，本地音源保持不变。") + "\n" + reason
+                RunLog.warning(.source, "强制覆盖更新中止，本地音源保持不变：\(reason)")
+                return false
+            }
+        }
+
+        // 第二步：文件树都确认能取到，才清空本机全部音源并重建。
+        removeAll()
+        RunLog.info(.source, "强制覆盖更新：已清空全部本地音源，开始按 \(plans.count) 个仓库重新导入")
+
+        var totalImported = 0
+        var details: [String] = []
+        for plan in plans {
+            for path in plan.paths {
+                do {
+                    let count = try await importGitHubJS(owner: plan.owner, repo: plan.repo, branch: plan.branch, path: path)
+                    totalImported += count
+                    if count > 0 { details.append("\(path)：导入成功") }
+                } catch {
+                    details.append("\(path)：\(error.localizedDescription)")
+                }
+            }
+        }
+        let summary = String(localized: "已清空旧音源并重新导入：共 \(totalImported) 个音源")
+        lastUpdateResult = details.isEmpty ? summary : summary + "\n" + details.joined(separator: "; ")
+        RunLog.info(.source, "强制覆盖更新完成：重新导入 \(totalImported) 个音源")
         return false
     }
 
@@ -644,9 +711,8 @@ public final class CustomSourceStore: ObservableObject {
         return 1
     }
 
-    /// 导入一个仓库：先用 GitHub API 取文件树，再逐个下载 `.js` 脚本。
-    /// `main`、`master` 依次尝试，都不行才报错。
-    private func importGitHubRepo(_ repoURL: String) async throws -> (count: Int, details: [String]) {
+    /// 从 `https://github.com/owner/repo` 里解析出 owner 和 repo。
+    private func parseGitHubRepo(_ repoURL: String) throws -> (owner: String, repo: String) {
         let trimmed = repoURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: trimmed),
               ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { throw ImportError.invalidURL }
@@ -657,8 +723,28 @@ public final class CustomSourceStore: ObservableObject {
         guard pathParts.count >= 2 else {
             throw ImportError.download(0, detail: String(localized: "请输入形如 https://github.com/用户名/仓库名 的链接"))
         }
-        let owner = pathParts[0]
-        let repo = pathParts[1]
+        return (pathParts[0], pathParts[1])
+    }
+
+    /// 依次尝试 `main`、`master`，返回第一个能取到 `.js` 文件列表的分支。
+    private func resolveGitHubTree(owner: String, repo: String) async throws -> (branch: String, paths: [String]) {
+        var lastError: Error?
+        for branch in ["main", "master"] {
+            do {
+                let paths = try await fetchGitHubJSTree(owner: owner, repo: repo, branch: branch)
+                if !paths.isEmpty { return (branch, paths) }
+                lastError = ImportError.download(0, detail: String(localized: "分支 \(branch) 里没有可导入的 .js 音源脚本"))
+            } catch {
+                lastError = error
+            }
+        }
+        throw lastError ?? ImportError.download(0, detail: String(localized: "分支里没有可导入的 .js 音源脚本"))
+    }
+
+    /// 导入一个仓库：先用 GitHub API 取文件树，再逐个下载 `.js` 脚本。
+    /// `main`、`master` 依次尝试，都不行才报错。
+    private func importGitHubRepo(_ repoURL: String) async throws -> (count: Int, details: [String]) {
+        let (owner, repo) = try parseGitHubRepo(repoURL)
         var lastError: Error?
         var details: [String] = []
         for branch in ["main", "master"] {

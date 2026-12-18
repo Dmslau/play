@@ -353,6 +353,12 @@ private struct GitHubRepoSubscriptionSection: View {
                 }
             }
 
+            // 开启后每次更新都会先清空本机全部音源，再只按已启用的仓库重新导入。
+            Toggle("更新时清空并覆盖全部音源", isOn: Binding(
+                get: { store.forceReplaceOnRepoUpdate },
+                set: { store.forceReplaceOnRepoUpdate = $0 }
+            ))
+
             // 默认走匿名请求；开启后才需要填令牌。
             Toggle("使用 GitHub 访问令牌", isOn: Binding(
                 get: { store.gitHubTokenEnabled },
@@ -406,7 +412,7 @@ private struct GitHubRepoSubscriptionSection: View {
         } header: {
             SettingsPageHeader("GitHub 音源仓库订阅")
         } footer: {
-            Text("输入一个公开的 GitHub 仓库链接进行订阅。订阅后只保存链接，不会立刻导入；点「立即更新音源」时才会把仓库里全部 .js 音源文件拉取并导入，之后每天启动时自动更新一次。默认使用匿名请求，GitHub 按出口 IP 每小时只允许 60 次，多人共用网络时很容易被限流；更新被限流时可以先切换网络节点重试，或者开启并使用访问令牌（按账号每小时 5000 次）。令牌只保存在本机钥匙串里。")
+            Text("输入一个公开的 GitHub 仓库链接进行订阅。订阅后只保存链接，不会立刻导入；点「立即更新音源」时才会把仓库里全部 .js 音源文件拉取并导入，之后每天启动时自动更新一次。默认使用匿名请求，GitHub 按出口 IP 每小时只允许 60 次，多人共用网络时很容易被限流；更新被限流时可以先切换网络节点重试，或者开启并使用访问令牌（按账号每小时 5000 次）。令牌只保存在本机钥匙串里。开启「更新时清空并覆盖全部音源」后，每次更新（含启动时的自动更新）会先删除本机全部音源（包括手动添加的），再只按已启用的仓库重新导入；只要有任一仓库取不到文件列表，本次就不会删除任何音源。")
         }
     }
 
