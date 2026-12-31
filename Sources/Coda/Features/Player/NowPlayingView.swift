@@ -656,25 +656,13 @@ struct NowPlayingView: View {
         }
     }
 
+    /// Artwork slot: tapping the cover no longer opens the album.
     @ViewBuilder
     private func portraitArtworkLink(size: CGFloat, expanded: Bool) -> some View {
-        if let album = player.currentTrack?.album, album.id != 0 {
-            Button {
-                openTrackDestination(.album(album.id))
-            } label: {
-                Color.clear
-                    .frame(width: size, height: size)
-                    .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            }
-            .buttonStyle(.plain)
-            .noFocusRing()
-            .accessibilityLabel("打开专辑：\(album.name)")
-            .accessibilityIdentifier(expanded ? "portraitLargeArtwork" : "portraitSmallArtwork")
-        } else {
-            Color.clear.frame(width: size, height: size)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-        }
+        Color.clear
+            .frame(width: size, height: size)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 
     private var portraitMetadataActionsWidth: CGFloat {
@@ -1278,43 +1266,28 @@ struct NowPlayingView: View {
     }
 
     #if os(iOS)
-    /// Landscape artwork: swipe left/right to skip, tap to open the album.
+    /// Landscape artwork: swipe left/right to skip. Tapping does nothing.
     private func swipeableArtwork(size: CGFloat, cornerRadius: CGFloat?) -> some View {
-        let album = player.currentTrack?.album
-        let opensAlbum = album.map { $0.id != 0 && !$0.name.isEmpty } ?? false
         let canGoPrevious = PlaybackAdvancePlan.previousIndex(
             queueCount: player.activeQueue.count, currentIndex: player.currentIndex,
             isFM: player.isFMMode, repeatMode: player.repeatMode) != nil
         return NowPlayingArtworkSwipe(
             cardWidth: size,
             canGoPrevious: canGoPrevious,
-            onOpen: opensAlbum ? { if let id = album?.id { openTrackDestination(.album(id)) } } : nil,
             onPrevious: { player.previous() },
             onNext: { player.next() }
         ) {
             artworkSurface(size: size, cornerRadius: cornerRadius)
         }
-        .accessibilityLabel(opensAlbum ? "打开专辑：\(album?.name ?? "")" : "专辑封面")
+        .accessibilityLabel("专辑封面")
         .accessibilityHint("左右滑动切换上一首或下一首")
     }
     #endif
 
     @ViewBuilder
     private func tappableArtwork(size: CGFloat, cornerRadius: CGFloat?) -> some View {
-        Group {
-            if let album = player.currentTrack?.album, album.id != 0, !album.name.isEmpty {
-                Button {
-                    openTrackDestination(.album(album.id))
-                } label: {
-                    artworkSurface(size: size, cornerRadius: cornerRadius)
-                }
-                .buttonStyle(.plain)
-                .noFocusRing()
-                .accessibilityLabel("打开专辑：\(album.name)")
-            } else {
-                artworkSurface(size: size, cornerRadius: cornerRadius)
-            }
-        }
+        artworkSurface(size: size, cornerRadius: cornerRadius)
+            .accessibilityLabel("专辑封面")
     }
 
     private func artworkSurface(size: CGFloat, cornerRadius: CGFloat? = nil) -> some View {

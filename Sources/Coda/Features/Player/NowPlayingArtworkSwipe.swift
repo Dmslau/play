@@ -3,8 +3,8 @@ import SwiftUI
 import UIKit
 
 /// The now-playing artwork card that skips tracks with a horizontal swipe:
-/// left for the next song, right for the previous one. A tap still opens the
-/// album. The card follows the finger, flies out on a committed swipe and the
+/// left for the next song, right for the previous one. Tapping the cover does
+/// nothing. The card follows the finger, flies out on a committed swipe and the
 /// new song's card slides in from the other side.
 ///
 /// The gestures are UIKit recognizers rather than a SwiftUI `DragGesture`:
@@ -13,7 +13,6 @@ import UIKit
 struct NowPlayingArtworkSwipe<Content: View>: View {
     let cardWidth: CGFloat
     let canGoPrevious: Bool
-    let onOpen: (() -> Void)?
     let onPrevious: () -> Void
     let onNext: () -> Void
     @ViewBuilder let content: () -> Content
@@ -27,7 +26,6 @@ struct NowPlayingArtworkSwipe<Content: View>: View {
             .overlay {
                 ArtworkSwipeGestureSurface(
                     isEnabled: !isSettling,
-                    onTap: onOpen,
                     onChanged: dragChanged,
                     onEnded: dragEnded
                 )
@@ -37,8 +35,6 @@ struct NowPlayingArtworkSwipe<Content: View>: View {
             .opacity(Double(max(0, 1 - abs(offset) / max(cardWidth * 1.15, 1))))
             .offset(x: offset)
             .accessibilityElement(children: .ignore)
-            .accessibilityAddTraits(onOpen == nil ? [] : .isButton)
-            .accessibilityAction { onOpen?() }
             .accessibilityAction(named: Text("下一首")) { onNext() }
             .accessibilityAction(named: Text("上一首")) { if canGoPrevious { onPrevious() } }
     }
@@ -86,10 +82,9 @@ struct NowPlayingArtworkSwipe<Content: View>: View {
     }
 }
 
-/// Tap and horizontal pan recognizers over the artwork card.
+/// Horizontal pan recognizer over the artwork card.
 private struct ArtworkSwipeGestureSurface: UIViewRepresentable {
     var isEnabled: Bool
-    var onTap: (() -> Void)?
     var onChanged: (CGFloat) -> Void
     var onEnded: (CGFloat, CGFloat) -> Void
 
@@ -103,11 +98,7 @@ private struct ArtworkSwipeGestureSurface: UIViewRepresentable {
         let pan = UIPanGestureRecognizer(target: context.coordinator,
                                          action: #selector(Coordinator.handlePan(_:)))
         pan.delegate = context.coordinator
-        let tap = UITapGestureRecognizer(target: context.coordinator,
-                                         action: #selector(Coordinator.handleTap(_:)))
-        tap.require(toFail: pan)
         view.addGestureRecognizer(pan)
-        view.addGestureRecognizer(tap)
         return view
     }
 
@@ -119,11 +110,6 @@ private struct ArtworkSwipeGestureSurface: UIViewRepresentable {
         var parent: ArtworkSwipeGestureSurface
 
         init(parent: ArtworkSwipeGestureSurface) { self.parent = parent }
-
-        @objc func handleTap(_ gesture: UITapGestureRecognizer) {
-            guard gesture.state == .ended, parent.isEnabled else { return }
-            parent.onTap?()
-        }
 
         @objc func handlePan(_ gesture: UIPanGestureRecognizer) {
             // Window coordinates: the card itself moves with the finger.
