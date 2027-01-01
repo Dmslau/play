@@ -153,6 +153,9 @@ final class PlayerService: ObservableObject {
         else { UserDefaults.standard.set(steps, forKey: key) }
     }
     private var playbackAccountID: Int?
+    /// 当前这一路声音来自 Spotify 网页播放器（WKWebView），而不是原生音频引擎。
+    @Published private(set) var isSpotifyWebPlayback = false
+    private var spotifyWebAwaitingConfirm = false
     @Published private(set) var source: PlaySource = .none
     private let qishuiContinuation = QishuiQueueContinuation()
     private var qishuiFeedDrained = false
@@ -492,6 +495,12 @@ final class PlayerService: ObservableObject {
             }
 
         NowPlayingManager.shared.attach(to: self)
+        SpotifyWebPlayer.shared.onStateChange = { [weak self] state in
+            self?.spotifyWebStateChanged(state)
+        }
+        SpotifyWebPlayer.shared.onTrackDrift = { [weak self] in
+            self?.spotifyWebTrackDrift()
+        }
         networkObservation = DownloadManager.shared.$network.removeDuplicates().sink { [weak self] network in
             self?.networkState = network
         }
@@ -593,7 +602,7 @@ final class PlayerService: ObservableObject {
             if isPlaying {
                 // Freeze decoding too, so resume can restart the hardware after
                 // the system releases our audio session.
-                engine.pause()
+                if isSpotifyWebPlayback { SpotifyWebPlayer.shared.pause() } else { engine.pause() }
                 isPlaying = false
                 NowPlayingManager.shared.updateElapsed(progress, rate: 0)
                 persistState()
@@ -604,6 +613,12 @@ final class PlayerService: ObservableObject {
             let shouldResume = wasPlayingBeforeInterruption && options.contains(.shouldResume)
             wasPlayingBeforeInterruption = false
             guard shouldResume else { return }
+            if isSpotifyWebPlayback {
+                SpotifyWebPlayer.shared.resume()
+                isPlaying = true
+                NowPlayingManager.shared.updateElapsed(progress, rate: 1)
+                return
+            }
             engine.play()
             isPlaying = engine.state == .playing || engine.state == .loading
             NowPlayingManager.shared.updateElapsed(progress, rate: isPlaying ? 1 : 0)
@@ -697,6 +712,17 @@ final class PlayerService: ObservableObject {
             return
         }
         guard let track = currentTrack else { return }
+        if isSpotifyWebPlayback {
+            if isPlaying {
+                pause()
+            } else {
+                SpotifyWebPlayer.shared.resume()
+                isPlaying = true
+                NowPlayingManager.shared.updateElapsed(progress, rate: 1)
+                persistState()
+            }
+            return
+        }
         if !isPlaying, qishuiFeedDrained, source.qishuiFeed?.hasMore == true {
             advanceToNext(userInitiated: true)
             return
@@ -719,6 +745,15 @@ final class PlayerService: ObservableObject {
     }
 
     func pause() {
+        if isSpotifyWebPlayback {
+            if isPlaying { RunLog.info(.playback, "暂停 Spotify 网页 \(currentTrack?.id ?? 0) at=\(Int(progress))") }
+            SpotifyWebPlayer.shared.pause()
+            isPlaying = false
+            AudioSpectrum.shared.reset()
+            NowPlayingManager.shared.updateElapsed(progress, rate: 0)
+            persistState()
+            return
+        }
         if isPlaying { RunLog.info(.playback, "暂停 \(currentTrack?.id ?? 0) at=\(Int(progress))") }
         fmLoadID = nil
         cancelQishuiFeedLoad()
@@ -748,6 +783,90 @@ final class PlayerService: ObservableObject {
             isFM: isFMMode, repeatMode: repeatMode) else { return }
         currentIndex = idx
         startPlaying(activeQueue[idx])
+    }
+
+    // MARK: - Spotify 网页播放（WKWebView）
+
+    /// 该曲目来自 Spotify 插件（`spotify` 平台）：声音交给 `SpotifyWebPlayer`。
+    static func isSpotifyWebTrack(_ track: Track) -> Bool {
+        track.provider.rawValue == "spotify"
+    }
+
+    private func startSpotifyWebPlayback(_ track: Track, generation: Int) {
+        guard generation == resolveGeneration else { return }
+        guard let trackID = track.platformSong?.platformHandle, !trackID.isEmpty else {
+            isPlaying = false
+            ToastCenter.shared.show(String(localized: "这首歌缺少 Spotify 曲目 ID，无法播放"))
+            return
+        }
+        isSpotifyWebPlayback = true
+        spotifyWebAwaitingConfirm = true
+        AudioSpectrum.shared.reset()
+        progress = 0
+        duration = track.duration
+        RunLog.info(.playback, "Spotify 网页播放 \(track.name) id=\(trackID)")
+        if !SpotifyWebPlayer.shared.isLoggedIn {
+            ToastCenter.shared.show(String(localized: "请先登录 Spotify 免费账号"))
+            SpotifyWebPlayer.shared.present()
+        }
+        SpotifyWebPlayer.shared.play(trackID: trackID, title: track.name, artist: track.artistNames)
+        NowPlayingManager.shared.updateElapsed(0, rate: 1)
+        startClockSampling()
+    }
+
+    /// WKWebView 里的状态回报：同步播放状态、进度与时长。
+    private func spotifyWebStateChanged(_ state: SpotifyWebPlayer.MediaState) {
+        guard isSpotifyWebPlayback, let track = currentTrack else { return }
+        let matches = SpotifyWebPlayer.titleMatches(state.title, requestedTitle: track.name)
+        if spotifyWebAwaitingConfirm {
+            if matches, state.playbackState == "playing" {
+                spotifyWebAwaitingConfirm = false
+            }
+        }
+        let webPlaying = state.playbackState == "playing" && !state.paused
+        if webPlaying != isPlaying {
+            // 正在等自动点击播放时，网页可能还停在暂停态，不要先把 UI 翻成暂停。
+            if webPlaying || !spotifyWebAwaitingConfirm {
+                isPlaying = webPlaying
+                NowPlayingManager.shared.updateElapsed(progress, rate: webPlaying ? 1 : 0)
+            }
+        }
+        if state.duration > 0, abs(state.duration - duration) > 0.75 {
+            duration = state.duration
+            NowPlayingManager.shared.updateMetadata(for: track, duration: duration)
+        }
+        if !isScrubbing, state.position >= 0, abs(state.position - progress) > 0.35 {
+            progress = state.position
+            updateLyricsCursor(at: state.position)
+            NowPlayingManager.shared.updateElapsed(state.position, rate: isPlaying ? 1 : 0)
+        }
+        if isPlaying, lastPlaybackCheckpoint.duration(to: .now) >= .seconds(20) { persistState() }
+    }
+
+    /// 网页自己切到了别的歌（当前这首播完，Spotify 自动续播）：按 Coda 自己的队列切下一首。
+    private func spotifyWebTrackDrift() {
+        guard isSpotifyWebPlayback else { return }
+        spotifyWebAwaitingConfirm = true
+        let step = PlaybackAdvancePlan.next(
+            queueCount: activeQueue.count, currentIndex: currentIndex,
+            hasPlayNext: !playNextList.isEmpty, isFM: isFMMode,
+            offlineHasCandidates: false, repeatMode: repeatMode,
+            qishuiFeed: nil, isLoadingQishuiFeed: false)
+        switch step {
+        case .playNext:
+            let track = playNextList.removeFirst()
+            pendingAutoAdvance = true
+            startPlaying(track)
+        case .queue(let idx):
+            currentIndex = idx
+            pendingAutoAdvance = true
+            startPlaying(activeQueue[idx])
+        default:
+            SpotifyWebPlayer.shared.stop()
+            isPlaying = false
+            NowPlayingManager.shared.updateElapsed(progress, rate: 0)
+            persistState()
+        }
     }
 
     /// Recomputes the current lyric line, publishing only on a change.
@@ -797,6 +916,11 @@ final class PlayerService: ObservableObject {
     func seek(to seconds: TimeInterval, completion: (@MainActor () -> Void)? = nil) {
         RunLog.info(.playback, "跳转 \(currentTrack?.id ?? 0) \(Int(progress))s → \(Int(seconds))s")
         guard seconds.isFinite else { return }
+        if isSpotifyWebPlayback {
+            ToastCenter.shared.show(String(localized: "Spotify 网页版免费账号不支持拖动进度条"))
+            completion?()
+            return
+        }
         scheduleLyricsResync()
         cancelQishuiFeedLoad()
         qishuiFeedDrained = false
@@ -919,7 +1043,7 @@ final class PlayerService: ObservableObject {
     }
 
     private func switchStream(to quality: AudioQuality?, alwaysHighest: Bool, choice: PlaybackSourceChoice?) async {
-        guard !isSwitchingAudioQuality else { return }
+        guard !isSwitchingAudioQuality, !isSpotifyWebPlayback else { return }
         let settings = SettingsManager.shared
         if choice == nil {
             settings.alwaysHighestAudioQuality = alwaysHighest
@@ -1226,6 +1350,13 @@ final class PlayerService: ObservableObject {
     }
 
     private func superviseSoundGap() {
+        if isSpotifyWebPlayback {
+            #if os(iOS)
+            backgroundKeepAlive.update(needed: false)
+            #endif
+            playbackStall = nil
+            return
+        }
         let waiting = isPlaying && currentTrack != nil && engine.state != .playing
         #if os(iOS)
         backgroundKeepAlive.update(needed: waiting && UIApplication.shared.applicationState != .active)
@@ -1262,6 +1393,8 @@ final class PlayerService: ObservableObject {
     }
 
     private func samplePlaybackClock() {
+        // Spotify 网页播放的进度由 WKWebView 里的状态回报驱动（spotifyWebStateChanged）。
+        guard !isSpotifyWebPlayback else { return }
         guard !isScrubbing, pendingSeek == nil,
               let seconds = engine.currentPlaybackTime, seconds.isFinite else { return }
         samplePlaybackReporting(position: seconds, advancing: isPlaying && engine.state == .playing && !isBuffering)
@@ -1497,6 +1630,7 @@ final class PlayerService: ObservableObject {
             if userInitiated {
                 ToastCenter.shared.show(String(localized: "已经是最后一首了"))
             } else {
+                if isSpotifyWebPlayback { SpotifyWebPlayer.shared.pause() }
                 isPlaying = false
                 NowPlayingManager.shared.updateElapsed(progress, rate: 0)
             }
@@ -1579,6 +1713,7 @@ final class PlayerService: ObservableObject {
         pendingAutoAdvance = false
         scrobbleIfNeeded(completed: false)
         clearEngine()
+        isSpotifyWebPlayback = false
         releaseCurrentPlaybackResources()
         currentTrack = track
         playbackAccountID = AccountStore.shared.profile?.userId
@@ -1613,6 +1748,14 @@ final class PlayerService: ObservableObject {
 
         NowPlayingManager.shared.updateMetadata(for: track, duration: track.duration)
         persistState()
+
+        // Spotify 插件只给元数据（FairPlay 音频给不了直链）：这一平台的声音由内置
+        // WKWebView 里的 open.spotify.com 网页播放器出声，不走原生引擎。
+        if Self.isSpotifyWebTrack(track) {
+            startSpotifyWebPlayback(track, generation: generation)
+            return
+        }
+        if SpotifyWebPlayer.shared.isActive { SpotifyWebPlayer.shared.stop() }
 
         trackResolution?.task.cancel()
         let resolution = Task {

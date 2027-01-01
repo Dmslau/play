@@ -6,6 +6,11 @@
 
 ## 相对原项目的改动
 
+### Spotify 网页播放
+
+- **Spotify 平台改用内置网页播放器出声**：Spotify 免费账号的音频受 FairPlay 保护，插件只能给元数据（`playback.audio@1` 要一条直链），iOS 也没法把 WKWebView 的声音接进原生播放器。现在播放 `spotify` 平台的歌时由内置的 WKWebView 加载 open.spotify.com（iPhone Safari UA、拦截 `spotify.app.link` 等「打开 App」跳转），不进原生音频引擎；`navigator.mediaSession` 与 `<audio>` 的状态每秒回报一次，同步到应用内的正在播放、进度、锁屏与控制中心，播放/暂停也同步到网页；网页自己播完切歌时按 Coda 的队列顺序切下一首。网页里的声音不走均衡器、AutoMix 与下载，免费账号不能拖进度条。
+- **设置 ▸ Spotify 网页播放**：查看网页登录状态与当前曲目，点「打开 Spotify 网页」全屏展示网页登录（登录一次后 Cookie 留在默认网站数据里，之后一直有效）；关闭后网页缩回根部角标继续在后台播放。
+
 ### 音源
 
 - **GitHub 音源仓库订阅与每日自动更新**：在设置里添加公开 GitHub 仓库链接即可订阅（只保存链接，不立即导入）。点「立即更新音源」或每天启动时自动拉取仓库内全部 `.js` 音源并导入；可逐个开关仓库、取消订阅。

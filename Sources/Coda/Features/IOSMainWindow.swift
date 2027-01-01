@@ -885,6 +885,7 @@ public struct IOSMainWindow: View {
             .environment(\.openDestination, destinationRouter.action(openDestination))
             .modifier(PlaybackLifecycle())
             .modifier(PluginInterfaceHost())
+            .modifier(SpotifyWebStageModifier())
             .modifier(PlayerChromeGate { ScreenAwake(enabled: settings.keepNowPlayingAwake && $0) })
             .task {
                 // Prepare independently of authentication/download setup and page transitions.

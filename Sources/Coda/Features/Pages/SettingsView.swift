@@ -11,6 +11,7 @@ enum SettingsPage: Hashable {
     case autoMix
     case customSources
     case plugins
+    case spotifyWeb
     case storage
     case sync
     case runLog
@@ -54,6 +55,7 @@ struct SettingsView: View {
             Section {
                 SettingsPageLink(page: .customSources, title: "自定义源管理", systemImage: "waveform.badge.plus")
                 PluginsSettingsLink()
+                SettingsPageLink(page: .spotifyWeb, title: "Spotify 网页播放", systemImage: "music.note")
             }
 
             Section {
@@ -87,12 +89,71 @@ struct SettingsPageView: View {
         case .autoMix: AutoMixSettingsPage()
         case .customSources: CustomSourcesSettingsPage()
         case .plugins: PluginsView()
+        case .spotifyWeb: SpotifyWebSettingsPage()
         case .storage: StorageSettingsPage()
         case .sync: SyncSettingsPage()
         case .runLog: RunLogView()
         case .about: AboutSettingsPage()
         case .licenses: OpenSourceLicensesView()
         }
+    }
+}
+
+// MARK: - Spotify 网页播放
+
+/// Spotify 免费账号的音频走 FairPlay，插件只给元数据；这一路的声音由内置网页播放器出，
+/// 这里负责登录和查看状态。
+private struct SpotifyWebSettingsPage: View {
+    @ObservedObject private var spotify = SpotifyWebPlayer.shared
+    @ObservedObject private var playback = PlayerService.shared
+
+    var body: some View {
+        SettingsPageForm {
+            Section {
+                LabeledContent("网页登录") {
+                    Text(spotify.isLoggedIn ? "已登录" : "未登录")
+                }
+                if playback.isSpotifyWebPlayback, let track = playback.currentTrack {
+                    LabeledContent("正在播放") {
+                        Text("\(track.name) — \(track.artistNames)")
+                            .lineLimit(2)
+                    }
+                }
+                if !spotify.state.title.isEmpty {
+                    LabeledContent("网页曲目") {
+                        Text("\(spotify.state.title) — \(spotify.state.artist)")
+                            .lineLimit(2)
+                    }
+                }
+            } header: {
+                Text("Spotify")
+            } footer: {
+                Text("Spotify 免费账号的音频受 FairPlay 保护，没法交给原生播放器：Spotify 平台里的歌由内置网页播放器（open.spotify.com）出声，搜索、歌单、歌词仍由 Spotify 插件提供。首次使用先点「打开 Spotify 网页」登录，登录一次后一直有效。网页的声音不经过均衡器、AutoMix 和下载，免费账号也不能拖进度条。")
+            }
+
+            Section {
+                Button {
+                    spotify.present()
+                } label: {
+                    Label("打开 Spotify 网页", systemImage: "safari")
+                }
+                Button {
+                    spotify.reload()
+                } label: {
+                    Label("重新加载网页", systemImage: "arrow.clockwise")
+                }
+            }
+
+            Section("状态") {
+                Text(spotify.statusLine)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Text(spotify.lastAction.isEmpty ? "—" : spotify.lastAction)
+                    .font(.system(.caption, design: .monospaced))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .settingsPageTitle("Spotify 网页播放")
     }
 }
 
