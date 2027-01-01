@@ -156,6 +156,10 @@ final class PlayerService: ObservableObject {
     /// 当前这一路声音来自 Spotify 网页播放器（WKWebView），而不是原生音频引擎。
     @Published private(set) var isSpotifyWebPlayback = false
     private var spotifyWebAwaitingConfirm = false
+    /// true：在 Coda 里点的曲目列表（按 Coda 队列切歌）；false：网页自己开始播的歌（接管显示）。
+    private var spotifyWebQueueDriven = false
+    private var spotifyWebAdoptTitle = ""
+    private var spotifyWebAdoptTask: Task<Void, Never>?
     @Published private(set) var source: PlaySource = .none
     private let qishuiContinuation = QishuiQueueContinuation()
     private var qishuiFeedDrained = false
@@ -773,11 +777,20 @@ final class PlayerService: ObservableObject {
 
     func next() {
         RunLog.info(.playback, "下一首（当前 \(currentTrack?.id ?? 0)）")
+        if isSpotifyWebPlayback, !spotifyWebQueueDriven {
+            // 网页自己开始播的歌：让 Spotify 网页播放器切它自己的下一首。
+            SpotifyWebPlayer.shared.skipForward()
+            return
+        }
         advanceToNext(userInitiated: true)
     }
 
     func previous() {
         RunLog.info(.playback, "上一首（当前 \(currentTrack?.id ?? 0)）")
+        if isSpotifyWebPlayback, !spotifyWebQueueDriven {
+            SpotifyWebPlayer.shared.skipPrevious()
+            return
+        }
         guard let idx = PlaybackAdvancePlan.previousIndex(
             queueCount: activeQueue.count, currentIndex: currentIndex,
             isFM: isFMMode, repeatMode: repeatMode) else { return }
@@ -800,15 +813,14 @@ final class PlayerService: ObservableObject {
             return
         }
         isSpotifyWebPlayback = true
+        spotifyWebQueueDriven = true
         spotifyWebAwaitingConfirm = true
+        spotifyWebAdoptTitle = ""
+        spotifyWebAdoptTask?.cancel()
         AudioSpectrum.shared.reset()
         progress = 0
         duration = track.duration
         RunLog.info(.playback, "Spotify 网页播放 \(track.name) id=\(trackID)")
-        if !SpotifyWebPlayer.shared.isLoggedIn {
-            ToastCenter.shared.show(String(localized: "请先登录 Spotify 免费账号"))
-            SpotifyWebPlayer.shared.present()
-        }
         SpotifyWebPlayer.shared.play(trackID: trackID, title: track.name, artist: track.artistNames)
         NowPlayingManager.shared.updateElapsed(0, rate: 1)
         startClockSampling()
@@ -816,6 +828,18 @@ final class PlayerService: ObservableObject {
 
     /// WKWebView 里的状态回报：同步播放状态、进度与时长。
     private func spotifyWebStateChanged(_ state: SpotifyWebPlayer.MediaState) {
+        let playing = state.playbackState == "playing" && !state.paused
+        let hasTitle = !state.title.isEmpty
+        // 网页自己开始播的歌（在网页里点的，或播完自动续播的）：Coda 这一侧没有对应的
+        // 当前曲目时，用 Spotify 插件搜同一首接管为正在播放，播放器/锁屏就有信息了。
+        if !spotifyWebQueueDriven, hasTitle, playing || state.playbackState == "paused" {
+            let known = isSpotifyWebPlayback && currentTrack.map {
+                SpotifyWebPlayer.titleMatches(state.title, requestedTitle: $0.name)
+            } == true
+            if !known, state.title != spotifyWebAdoptTitle {
+                startSpotifyWebAdoptLookup(title: state.title, artist: state.artist)
+            }
+        }
         guard isSpotifyWebPlayback, let track = currentTrack else { return }
         let matches = SpotifyWebPlayer.titleMatches(state.title, requestedTitle: track.name)
         if spotifyWebAwaitingConfirm {
@@ -843,9 +867,79 @@ final class PlayerService: ObservableObject {
         if isPlaying, lastPlaybackCheckpoint.duration(to: .now) >= .seconds(20) { persistState() }
     }
 
+    /// 用 Spotify 插件（search@1.searchSongs）把网页里正在播的歌认成 Coda 的 Track。
+    private func startSpotifyWebAdoptLookup(title: String, artist: String) {
+        spotifyWebAdoptTitle = title
+        spotifyWebAdoptTask?.cancel()
+        spotifyWebAdoptTask = Task { [weak self] in
+            let track = await PlayerService.lookupSpotifyTrack(title: title, artist: artist)
+            guard !Task.isCancelled, let self, self.spotifyWebAdoptTitle == title, let track else { return }
+            self.adoptSpotifyWebTrack(track, state: self.spotifyWeb.state)
+        }
+    }
+
+    @MainActor
+    private static func lookupSpotifyTrack(title: String, artist: String) async -> Track? {
+        guard let provider = MusicProvider(rawValue: "spotify"), PlatformRegistry.isServed(provider),
+              let platform = PlatformRegistry.platform(for: provider) as? ScriptPlatform else { return nil }
+        let keyword = [title, artist].filter { !$0.isEmpty }.joined(separator: " ")
+        guard let page = try? await platform.search(keyword, kind: .songs, limit: 10, offset: 0),
+              let songs = page.songs, !songs.isEmpty else { return nil }
+        let artistKey = SpotifyWebPlayer.normalized(artist.split(separator: "/").first.map(String.init) ?? artist)
+        let titled = songs.filter { SpotifyWebPlayer.titleMatches($0.name, requestedTitle: title) }
+        if let exact = titled.first(where: { candidate in
+            let names = SpotifyWebPlayer.normalized(candidate.artistNames)
+            return !artistKey.isEmpty && names.contains(artistKey)
+        }) { return exact }
+        if let first = titled.first { return first }
+        // 标题对不上时，退一步按「歌手 + 专辑」都沾边选，别把别的歌认成这首。
+        return nil
+    }
+
+    /// 接管网页自己正在播的歌：只设置当前曲目与播放信息，不让网页重新加载。
+    private func adoptSpotifyWebTrack(_ track: Track, state: SpotifyWebPlayer.MediaState) {
+        clearEngine()
+        releaseCurrentPlaybackResources()
+        isSpotifyWebPlayback = true
+        spotifyWebQueueDriven = false
+        spotifyWebAwaitingConfirm = false
+        currentTrack = track
+        if let idx = activeQueue.firstIndex(where: { $0.id == track.id }) {
+            currentIndex = idx
+        } else if queue.isEmpty {
+            queue = [track]
+            currentIndex = 0
+        }
+        progress = state.position
+        duration = track.duration > 0 ? track.duration : state.duration
+        isPlaying = state.playbackState == "playing" && !state.paused
+        lyrics = nil
+        resolvedLyricsSource = nil
+        lyricsSourcesWithoutLyrics = []
+        lyricsLoadFailed = false
+        isTrial = false
+        AudioSpectrum.shared.reset()
+        resolveGeneration += 1
+        let generation = resolveGeneration
+        NowPlayingManager.shared.updateMetadata(for: track, duration: duration)
+        NowPlayingManager.shared.updateElapsed(state.position, rate: isPlaying ? 1 : 0)
+        if let id = track.platformSong?.platformHandle, !id.isEmpty {
+            SpotifyWebPlayer.shared.adopt(trackID: id, title: track.name)
+        }
+        NowPlayingManager.shared.refreshLikeState()
+        persistState()
+        Task { await loadLyrics(for: track, generation: generation) }
+        RunLog.info(.playback, "接管 Spotify 网页播放 \(track.name)")
+    }
+
     /// 网页自己切到了别的歌（当前这首播完，Spotify 自动续播）：按 Coda 自己的队列切下一首。
     private func spotifyWebTrackDrift() {
         guard isSpotifyWebPlayback else { return }
+        if !spotifyWebQueueDriven {
+            // 网页自己续播的下一首：清掉接管记录，新歌的 state 一到就重新认歌。
+            spotifyWebAdoptTitle = ""
+            return
+        }
         spotifyWebAwaitingConfirm = true
         let step = PlaybackAdvancePlan.next(
             queueCount: activeQueue.count, currentIndex: currentIndex,
@@ -1714,6 +1808,7 @@ final class PlayerService: ObservableObject {
         scrobbleIfNeeded(completed: false)
         clearEngine()
         isSpotifyWebPlayback = false
+        spotifyWebQueueDriven = false
         releaseCurrentPlaybackResources()
         currentTrack = track
         playbackAccountID = AccountStore.shared.profile?.userId

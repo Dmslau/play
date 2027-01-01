@@ -57,6 +57,7 @@ final class SpotifyWebPlayer: NSObject, ObservableObject {
     private var awaitingConfirmation = false
     private var confirmAttempts = 0
     private var driftTicks = 0
+    private var driftReportedTitle = ""
     private var tickTask: Task<Void, Never>?
 
     /// 网页 state 变化（每秒或状态改变时）。
@@ -108,6 +109,16 @@ final class SpotifyWebPlayer: NSObject, ObservableObject {
     func present() {
         ensureWebView()
         isPresented = true
+        refreshLogin()
+    }
+
+    /// 设置页进入时调用：确保网页已创建并刷新一次登录态。
+    func prepare() {
+        ensureWebView()
+        refreshLogin()
+        if !isPresented, requestedTrackID == nil, webView?.url?.path == "/" {
+            statusLine = isLoggedIn ? "网页已就绪" : "未登录：请在网页里登录 Spotify 免费账号"
+        }
     }
 
     func dismiss() { isPresented = false }
@@ -130,6 +141,7 @@ final class SpotifyWebPlayer: NSObject, ObservableObject {
         awaitingConfirmation = true
         confirmAttempts = 0
         driftTicks = 0
+        driftReportedTitle = ""
         let onSameTrack = webView?.url?.path.hasSuffix("/track/\(trackID)") == true
         if onSameTrack {
             evaluate("window.__codaSpotify ? window.__codaSpotify.play() : 'no-hook'")
@@ -159,6 +171,31 @@ final class SpotifyWebPlayer: NSObject, ObservableObject {
         desiredPlaying = false
         awaitingConfirmation = false
         evaluate("window.__codaSpotify ? window.__codaSpotify.pause() : 'no-hook'")
+    }
+
+    /// 网页自己开始播的歌（不是从 Coda 曲目点进来的）：不重新加载页面，
+    /// 只把它记成当前目标，好让切歌检测和暂停/继续都对上这一首。
+    func adopt(trackID: String, title: String) {
+        requestedTrackID = trackID
+        requestedTitle = title
+        desiredPlaying = true
+        awaitingConfirmation = false
+        confirmAttempts = 0
+        driftTicks = 0
+        driftReportedTitle = ""
+    }
+
+    /// 接管模式下 Coda 的「下一首/上一首」直接点网页播放器自己的切歌按钮。
+    func skipForward() {
+        desiredPlaying = true
+        driftReportedTitle = ""
+        evaluate("window.__codaSpotify ? window.__codaSpotify.skipForward() : 'no-hook'")
+    }
+
+    func skipPrevious() {
+        desiredPlaying = true
+        driftReportedTitle = ""
+        evaluate("window.__codaSpotify ? window.__codaSpotify.skipPrevious() : 'no-hook'")
     }
 
     private func activateAudioSession() {
@@ -194,12 +231,12 @@ final class SpotifyWebPlayer: NSObject, ObservableObject {
         // 明确的短时长（小于 60 秒）多半是广告或插播，不当作切歌；读不到时长（0）时不过滤。
         let playing = state.playbackState == "playing" && !state.paused
         if playing, !state.title.isEmpty, state.duration == 0 || state.duration >= 60,
+           state.title != driftReportedTitle,
            !Self.titleMatches(state.title, requestedTitle: requestedTitle) {
             driftTicks += 1
             if driftTicks >= 2 {
                 driftTicks = 0
-                awaitingConfirmation = true
-                confirmAttempts = 0
+                driftReportedTitle = state.title
                 onTrackDrift?()
             }
         } else {
@@ -207,13 +244,19 @@ final class SpotifyWebPlayer: NSObject, ObservableObject {
         }
     }
 
-    private func refreshLogin() {
+    /// 登录态看网页会话的 `sp_dc` Cookie。`showLoginIfNeeded` 只在页面加载完成时传：
+    /// 要点歌却没登录时，把网页亮出来让用户登录。
+    private func refreshLogin(showLoginIfNeeded: Bool = false) {
         guard let store = webView?.configuration.websiteDataStore.httpCookieStore else { return }
         Task { [weak self] in
             let cookies = await store.allCookies()
             let signedIn = cookies.contains { $0.name == "sp_dc" && !$0.value.isEmpty }
             guard let self else { return }
             if signedIn != self.isLoggedIn { self.isLoggedIn = signedIn }
+            if showLoginIfNeeded, !signedIn, !self.isPresented {
+                self.statusLine = "请先登录 Spotify 免费账号"
+                self.isPresented = true
+            }
         }
     }
 
@@ -268,13 +311,15 @@ final class SpotifyWebPlayer: NSObject, ObservableObject {
     }
 
     private func navigationFinished() {
-        refreshLogin()
+        let wantsTrack = requestedTrackID != nil && desiredPlaying
+        refreshLogin(showLoginIfNeeded: wantsTrack)
         #if os(iOS)
         try? AVAudioSession.sharedInstance().setActive(true)
         #endif
         if let path = webView?.url?.path, let id = requestedTrackID, path.contains("/track/\(id)") {
             confirmAttempts = 0
-            statusLine = "曲目页已加载，正在开始播放…"
+            if !isLoggedIn { statusLine = "请先登录 Spotify 免费账号" }
+            else { statusLine = "曲目页已加载，正在开始播放…" }
         } else if webView?.url?.host?.contains("spotify.com") == true, !isPresented, requestedTrackID == nil {
             statusLine = isLoggedIn ? "网页已就绪" : "未登录：请在网页里登录 Spotify 免费账号"
         }
@@ -432,6 +477,24 @@ extension SpotifyWebPlayer {
           if (b) { try { b.click(); } catch(e) {} return 'clicked:' + labelOf(b); }
           var t = document.querySelector('[data-testid="control-button-playpause"]');
           if (t) { try { t.click(); } catch(e) {} return 'clicked-testid'; }
+          return 'no-button';
+        },
+        skipForward: function(){
+          var b = document.querySelector('[data-testid="control-button-skip-forward"]');
+          if (visible(b)) { try { b.click(); } catch(e) {} return 'clicked-forward'; }
+          var list = allButtons();
+          for (var i = 0; i < list.length; i++) {
+            if (/^(next|skip|下一首|跳到下一首)/i.test(labelOf(list[i]))) { try { list[i].click(); } catch(e) {} return 'clicked:' + labelOf(list[i]); }
+          }
+          return 'no-button';
+        },
+        skipPrevious: function(){
+          var b = document.querySelector('[data-testid="control-button-skip-back"]');
+          if (visible(b)) { try { b.click(); } catch(e) {} return 'clicked-back'; }
+          var list = allButtons();
+          for (var i = 0; i < list.length; i++) {
+            if (/^(previous|上一首|跳到上一首)/i.test(labelOf(list[i]))) { try { list[i].click(); } catch(e) {} return 'clicked:' + labelOf(list[i]); }
+          }
           return 'no-button';
         },
         buttons: function(){

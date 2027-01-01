@@ -154,6 +154,7 @@ private struct SpotifyWebSettingsPage: View {
             }
         }
         .settingsPageTitle("Spotify 网页播放")
+        .onAppear { spotify.prepare() }
     }
 }
 
