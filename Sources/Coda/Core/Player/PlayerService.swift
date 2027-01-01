@@ -845,7 +845,7 @@ final class PlayerService: ObservableObject {
         // 网页自己开始播的歌（在网页里点的，或播完自动续播的）：Coda 这一侧没有对应的
         // 当前曲目时，用 Spotify 插件搜同一首接管为正在播放，播放器/锁屏就有信息了。
         // 只在网页真的在出声时接管：网页被暂停留下的旧歌名，不能盖掉正在播的其他歌。
-        if !spotifyWebQueueDriven, hasTitle, playing, !(isPlaying && !isSpotifyWebPlayback) {
+        if !spotifyWebQueueDriven, hasTitle, playing {
             let known = isSpotifyWebPlayback && currentTrack.map {
                 SpotifyWebPlayer.titleMatches(state.title, requestedTitle: $0.name)
             } == true
@@ -920,6 +920,7 @@ final class PlayerService: ObservableObject {
 
     /// 接管网页自己正在播的歌：只设置当前曲目与播放信息，不让网页重新加载。
     private func adoptSpotifyWebTrack(_ track: Track, state: SpotifyWebPlayer.MediaState) {
+        if !isSpotifyWebPlayback { engine.pause() }
         clearEngine()
         releaseCurrentPlaybackResources()
         isSpotifyWebPlayback = true

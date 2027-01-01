@@ -510,6 +510,24 @@ extension SpotifyWebPlayer {
       function post(obj){
         try { window.webkit.messageHandlers.spotifyWeb.postMessage(JSON.stringify(obj)); } catch(e) {}
       }
+      // 记下 Spotify 自己注册的 mediaSession 动作（播/暂/上一首/下一首），
+      // 网页没有可点的播放按钮时直接调它的处理函数，走系统控制同一条路。
+      var msHandlers = {};
+      try {
+        var msObj = navigator.mediaSession;
+        if (msObj && msObj.setActionHandler) {
+          var origSetActionHandler = msObj.setActionHandler.bind(msObj);
+          msObj.setActionHandler = function(action, handler) {
+            msHandlers[action] = handler;
+            return origSetActionHandler(action, handler);
+          };
+        }
+      } catch(e) {}
+      function callMsHandler(action){
+        var h = msHandlers[action];
+        if (typeof h !== 'function') return false;
+        try { h({ action: action }); return true; } catch(e) { return false; }
+      }
       function labelOf(el){
         if (!el) return '';
         return (el.getAttribute('aria-label') || el.getAttribute('title') || el.innerText || '').trim().slice(0, 60);
@@ -558,7 +576,7 @@ extension SpotifyWebPlayer {
           art: (m && m.artwork && m.artwork.length) ? m.artwork[m.artwork.length - 1].src : '',
           t: (a && isFinite(a.currentTime)) ? Math.round(a.currentTime * 10) / 10 : 0,
           d: (a && isFinite(a.duration)) ? Math.round(a.duration * 10) / 10 : 0,
-          paused: a ? a.paused : true,
+          paused: a ? a.paused : !(ms && ms.playbackState === 'playing'),
           url: location.href
         };
       }
@@ -566,35 +584,45 @@ extension SpotifyWebPlayer {
         status: function(){
           var a = audioEl();
           var ms = navigator.mediaSession;
+          var ids = [], seen = {}, all = document.querySelectorAll('[data-testid]');
+          for (var i = 0; i < all.length && ids.length < 30; i++) {
+            var id = all[i].getAttribute('data-testid');
+            if (id && !seen[id]) { seen[id] = 1; ids.push(id); }
+          }
+          var btns = [], bl = document.querySelectorAll('button, [role="button"]');
+          for (var j = 0; j < bl.length && btns.length < 16; j++) {
+            btns.push((bl[j].getAttribute('data-testid') || '') + '|' + labelOf(bl[j]));
+          }
           return JSON.stringify({
             playing: isPlaying(),
             hasAudio: !!a,
             audioPaused: a ? a.paused : null,
             ms: ms ? ms.playbackState : null,
-            toggle: labelOf(testid('control-button-playpause')),
-            skipFwd: !!testid('control-button-skip-forward'),
-            skipBack: !!testid('control-button-skip-back'),
-            playBtn: !!testid('play-button')
+            handlers: Object.keys(msHandlers).join(','),
+            path: location.pathname,
+            testids: ids.join(','),
+            buttons: btns.join(' ; ')
           });
         },
         play: function(){
           if (isPlaying()) return 'already-playing';
-          // 底栏播放/暂停切换键 → 曲目页的大播放键 → 兜底按「播放/继续」文案找按钮。
           var cands = [testid('control-button-playpause'), testid('play-button'), anyButton(/^(resume|继续|play|播放)/i)];
           for (var i = 0; i < cands.length; i++) {
             if (cands[i] && clickEl(cands[i])) return 'clicked:' + (labelOf(cands[i]) || (cands[i].getAttribute('data-testid') || ''));
           }
+          if (callMsHandler('play')) return 'handler:play';
           var a = audioEl();
           if (a) { try { var p = a.play(); if (p && p.catch) p.catch(function(){}); return 'audio.play'; } catch(e) { return 'audio.play 失败：' + e; } }
           return 'no-button';
         },
         pause: function(){
           if (!isPlaying()) return 'already-paused';
-          // 真正的暂停键（aria-label=Pause）→ 底栏 play/pause 切换键 → 直接暂停 <audio>。
+          // 带「暂停」文案的按钮 → 底栏 play/pause 切换键 → 调用 Spotify 注册的 mediaSession pause → 直接暂停 <audio>。
           var p = anyButton(/^(pause|暂停)/i);
           if (p && clickEl(p)) return 'clicked:' + labelOf(p);
           var t = testid('control-button-playpause');
           if (t && clickEl(t)) return 'clicked-testid:' + labelOf(t);
+          if (callMsHandler('pause')) return 'handler:pause';
           var a = audioEl();
           if (a) { try { a.pause(); return 'audio.paused'; } catch(e) {} }
           return 'no-button';
@@ -602,11 +630,13 @@ extension SpotifyWebPlayer {
         skipForward: function(){
           var el = testid('control-button-skip-forward') || anyButton(/^(next|skip|下一首|跳到下一首)/i);
           if (el && clickEl(el)) return 'clicked:' + (labelOf(el) || 'testid');
+          if (callMsHandler('nexttrack')) return 'handler:nexttrack';
           return 'no-button';
         },
         skipPrevious: function(){
           var el = testid('control-button-skip-back') || anyButton(/^(previous|上一首|跳到上一首)/i);
           if (el && clickEl(el)) return 'clicked:' + (labelOf(el) || 'testid');
+          if (callMsHandler('previoustrack')) return 'handler:previoustrack';
           return 'no-button';
         },
         buttons: function(){
