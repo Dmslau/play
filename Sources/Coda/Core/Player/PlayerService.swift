@@ -874,7 +874,7 @@ final class PlayerService: ObservableObject {
         spotifyWebAdoptTask = Task { [weak self] in
             let track = await PlayerService.lookupSpotifyTrack(title: title, artist: artist)
             guard !Task.isCancelled, let self, self.spotifyWebAdoptTitle == title, let track else { return }
-            self.adoptSpotifyWebTrack(track, state: self.spotifyWeb.state)
+            self.adoptSpotifyWebTrack(track, state: SpotifyWebPlayer.shared.state)
         }
     }
 
