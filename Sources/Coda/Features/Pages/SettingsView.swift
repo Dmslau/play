@@ -128,10 +128,18 @@ private struct SpotifyWebSettingsPage: View {
             } header: {
                 Text("Spotify")
             } footer: {
-                Text("Spotify 免费账号的音频受 FairPlay 保护，没法交给原生播放器：Spotify 平台里的歌由内置网页播放器（open.spotify.com）出声，搜索、歌单、歌词仍由 Spotify 插件提供。首次使用先点「打开 Spotify 网页」登录，登录一次后一直有效。网页的声音不经过均衡器、AutoMix 和下载，免费账号也不能拖进度条。")
+                Text("Spotify 免费账号的音频受 FairPlay 保护，没法交给原生播放器：Spotify 平台里的歌由内置网页播放器（open.spotify.com）出声，搜索、歌单、歌词仍由 Spotify 插件提供。首次使用先点「打开 Spotify 网页」登录，登录一次后一直有效。网页的声音不经过均衡器、AutoMix 和下载。桌面版网页有完整底栏（播放/暂停、切歌、进度条），手机版只有曲目页的播放键。")
             }
 
             Section {
+                Picker("网页版本", selection: Binding(
+                    get: { spotify.uaMode },
+                    set: { spotify.setUAMode($0) }
+                )) {
+                    ForEach(SpotifyWebPlayer.UAMode.allCases) { mode in
+                        Text(mode.title).tag(mode)
+                    }
+                }
                 Button {
                     spotify.present()
                 } label: {

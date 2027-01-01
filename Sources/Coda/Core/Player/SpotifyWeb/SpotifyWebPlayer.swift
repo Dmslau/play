@@ -33,14 +33,41 @@ final class SpotifyWebPlayer: NSObject, ObservableObject {
         var url = ""
     }
 
-    /// 默认移动 WebView UA（Mobile/15E148，无 Safari 标记）会被 Spotify 判成站内 WebView；
-    /// 真 Safari 的 UA 才会给完整的移动网页播放器。
+    /// 网页版本：桌面版有完整底栏（播放/暂停、上一首/下一首、进度条），手机版只有曲目页的播放键。
+    enum UAMode: String, CaseIterable, Identifiable {
+        case desktop
+        case mobile
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .desktop: return "桌面版（带底栏与进度条）"
+            case .mobile: return "手机版"
+            }
+        }
+        var userAgent: String {
+            switch self {
+            case .desktop: return SpotifyWebPlayer.desktopUA
+            case .mobile: return SpotifyWebPlayer.safariUA
+            }
+        }
+        var hiddenWidth: CGFloat { self == .desktop ? 1280 : 390 }
+        var hiddenHeight: CGFloat { self == .desktop ? 800 : 844 }
+    }
+
+    static let uaModeKey = "coda.spotifyWeb.uaMode"
+
+    /// 手机版 Safari UA：默认 WKWebView UA（无 Safari 标记）会被 Spotify 判成站内 WebView 跳
+    /// `spotify.app.link` 的「打开 App」承接页；真 Safari 的 UA 才会给网页播放器。
     static let safariUA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.7 Mobile/15E148 Safari/604.1"
+    /// 桌面版 Safari UA：Spotify 会按桌面布局渲染出完整的播放底栏（播放键、切歌、进度条）。
+    static let desktopUA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Safari/605.1.15"
     private static let messageName = "spotifyWeb"
     private static let homeURL = URL(string: "https://open.spotify.com/")!
 
     /// webView 已创建：根视图只在为 true 后挂载它，避免启动时就加载网页。
     @Published private(set) var isActive = false
+    /// 当前用的网页版本（桌面版/手机版），存在 UserDefaults 里。
+    @Published private(set) var uaMode: UAMode
     /// 全屏展示网页（登录或手动操作）；关闭后网页仍在窗口里后台运行。
     @Published var isPresented = false
     @Published private(set) var state = MediaState()
@@ -79,7 +106,26 @@ final class SpotifyWebPlayer: NSObject, ObservableObject {
     /// 网页自己切到了别的歌（当前这首播完，Spotify 自动放了下一首）。
     var onTrackDrift: (() -> Void)?
 
-    private override init() { super.init() }
+    private override init() {
+        uaMode = UAMode(rawValue: UserDefaults.standard.string(forKey: Self.uaModeKey) ?? "") ?? .desktop
+        super.init()
+    }
+
+    var hiddenWidth: CGFloat { uaMode.hiddenWidth }
+    var hiddenHeight: CGFloat { uaMode.hiddenHeight }
+
+    /// 切换网页版本（桌面版/手机版），按新 UA 重新打开当前页面。
+    func setUAMode(_ mode: UAMode) {
+        guard mode != uaMode else { return }
+        uaMode = mode
+        UserDefaults.standard.set(mode.rawValue, forKey: Self.uaModeKey)
+        guard let webView else { return }
+        webView.customUserAgent = mode.userAgent
+        statusLine = mode == .desktop ? "正在以桌面版重新打开…" : "正在以手机版重新打开…"
+        log("切换网页版本 \(mode.rawValue)")
+        let target = webView.url.flatMap { $0.scheme?.hasPrefix("http") == true ? $0 : nil } ?? Self.homeURL
+        webView.load(URLRequest(url: target))
+    }
 
     // MARK: - Lifecycle
 
@@ -98,8 +144,9 @@ final class SpotifyWebPlayer: NSObject, ObservableObject {
         configuration.allowsInlineMediaPlayback = true
         configuration.allowsAirPlayForMediaPlayback = true
         #endif
-        let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 700), configuration: configuration)
-        view.customUserAgent = Self.safariUA
+        let view = WKWebView(frame: CGRect(x: 0, y: 0, width: uaMode.hiddenWidth, height: uaMode.hiddenHeight),
+                             configuration: configuration)
+        view.customUserAgent = uaMode.userAgent
         view.navigationDelegate = self
         view.uiDelegate = self
         #if os(iOS)
@@ -139,6 +186,13 @@ final class SpotifyWebPlayer: NSObject, ObservableObject {
     }
 
     func dismiss() { isPresented = false }
+
+    /// 桌面版网页有进度条：按比例点进度条来跳转（免费账号若能拖，网页自己会跟随）。
+    func seek(toRatio ratio: Double) {
+        let clamped = min(1, max(0, ratio))
+        log("跳转 \(Int(clamped * 100))%")
+        evaluate("window.__codaSpotify ? window.__codaSpotify.seek(\(clamped)) : 'no-hook'", tag: "seek")
+    }
 
     /// 读一次网页里的播放器 DOM 状态（设置页「刷新网页状态」用）。
     func probe() {
@@ -599,6 +653,7 @@ extension SpotifyWebPlayer {
             audioPaused: a ? a.paused : null,
             ms: ms ? ms.playbackState : null,
             handlers: Object.keys(msHandlers).join(','),
+            progressBar: !!document.querySelector('[data-testid="progress-bar"], [data-testid*="progressbar" i]'),
             path: location.pathname,
             testids: ids.join(','),
             buttons: btns.join(' ; ')
@@ -626,6 +681,40 @@ extension SpotifyWebPlayer {
           var a = audioEl();
           if (a) { try { a.pause(); return 'audio.paused'; } catch(e) {} }
           return 'no-button';
+        },
+        seek: function(ratio){
+          var bar = document.querySelector('[data-testid="progress-bar"]')
+            || document.querySelector('[role="slider"][data-testid*="progress" i]')
+            || document.querySelector('[data-testid*="progressbar" i]');
+          if (!bar) return 'no-progressbar';
+          var range = bar.querySelector('input[type="range"]');
+          if (range) {
+            var min = isFinite(range.min) ? Number(range.min) : 0;
+            var max = isFinite(range.max) && Number(range.max) > 0 ? Number(range.max) : 100;
+            range.value = String(min + (max - min) * ratio);
+            try { range.dispatchEvent(new Event('input', { bubbles: true })); } catch(e) {}
+            try { range.dispatchEvent(new Event('change', { bubbles: true })); } catch(e) {}
+            return 'seek-range:' + Math.round(ratio * 100) + '%';
+          }
+          var r = bar.getBoundingClientRect();
+          if (r.width <= 0) return 'progressbar-zero';
+          var x = r.left + Math.min(1, Math.max(0, ratio)) * r.width;
+          var y = r.top + r.height / 2;
+          var base = { bubbles: true, cancelable: true, clientX: x, clientY: y, view: window };
+          var down = { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, buttons: 1 };
+          var up = { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, buttons: 0 };
+          try {
+            if (window.PointerEvent) {
+              bar.dispatchEvent(new PointerEvent('pointerdown', Object.assign({ pointerId: 1, pointerType: 'mouse', isPrimary: true }, down)));
+            }
+            bar.dispatchEvent(new MouseEvent('mousedown', down));
+            if (window.PointerEvent) {
+              bar.dispatchEvent(new PointerEvent('pointerup', Object.assign({ pointerId: 1, pointerType: 'mouse', isPrimary: true }, up)));
+            }
+            bar.dispatchEvent(new MouseEvent('mouseup', up));
+            bar.dispatchEvent(new MouseEvent('click', up));
+            return 'seek-click:' + Math.round(ratio * 100) + '%';
+          } catch(e) { return 'seek-error:' + e; }
         },
         skipForward: function(){
           var el = testid('control-button-skip-forward') || anyButton(/^(next|skip|下一首|跳到下一首)/i);

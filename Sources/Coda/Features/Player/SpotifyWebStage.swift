@@ -25,11 +25,11 @@ struct SpotifyWebStage: View {
                 backdrop.ignoresSafeArea()
             }
             if let webView = spotify.webView {
-                // 收起时也要保持手机尺寸：缩成 1pt 会让页面按 1pt 宽排版，按钮量不到
-                // 尺寸、DOM 点击就找不到播放键。透明（0.001）只是看不见，布局照常。
+                // 收起时也要保持完整尺寸（桌面版 1280×800、手机版 390×844）：缩成 1pt 会让页面
+                // 按 1pt 宽排版，按钮量不到尺寸、DOM 点击就找不到播放键。透明（0.001）只是看不见，布局照常。
                 PluginWebBrowser(webView: webView)
-                    .frame(maxWidth: spotify.isPresented ? .infinity : 390,
-                           maxHeight: spotify.isPresented ? .infinity : 844)
+                    .frame(maxWidth: spotify.isPresented ? .infinity : spotify.hiddenWidth,
+                           maxHeight: spotify.isPresented ? .infinity : spotify.hiddenHeight)
                     .opacity(spotify.isPresented ? 1 : 0.001)
                     .allowsHitTesting(spotify.isPresented)
                     .accessibilityHidden(!spotify.isPresented)
