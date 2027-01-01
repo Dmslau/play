@@ -47,6 +47,8 @@ final class SpotifyWebPlayer: NSObject, ObservableObject {
     @Published private(set) var isLoggedIn = false
     @Published private(set) var statusLine = "未启动"
     @Published private(set) var lastAction = ""
+    /// 最近的控制/状态事件（设置页「状态」里展示，排查用）。
+    @Published private(set) var eventLog: [String] = []
 
     private(set) var webView: WKWebView?
 
@@ -58,7 +60,19 @@ final class SpotifyWebPlayer: NSObject, ObservableObject {
     private var confirmAttempts = 0
     private var driftTicks = 0
     private var driftReportedTitle = ""
+    /// 从 Coda 发出的「暂停/继续」指令还在等网页确认：期望的状态 + 剩余重试次数。
+    private var pendingCommand: Bool?
+    private var commandRetries = 0
+    /// 上一首/下一首点击后还没换歌时的剩余重试次数。
+    private var skipRetries = 0
+    private var skipScript = ""
     private var tickTask: Task<Void, Never>?
+
+    /// 网页是不是真的在出声：`<audio>` 的 paused 优先，mediaSession 只在读不到音频元素时兜底。
+    static func webIsPlaying(_ s: MediaState) -> Bool {
+        if s.playbackState == "paused" { return false }
+        return !s.paused
+    }
 
     /// 网页 state 变化（每秒或状态改变时）。
     var onStateChange: ((MediaState) -> Void)?
@@ -116,12 +130,24 @@ final class SpotifyWebPlayer: NSObject, ObservableObject {
     func prepare() {
         ensureWebView()
         refreshLogin()
+        if webView?.url?.host?.contains("spotify.com") == true {
+            evaluate("window.__codaSpotify ? window.__codaSpotify.status() : 'no-hook'", tag: "status")
+        }
         if !isPresented, requestedTrackID == nil, webView?.url?.path == "/" {
             statusLine = isLoggedIn ? "网页已就绪" : "未登录：请在网页里登录 Spotify 免费账号"
         }
     }
 
     func dismiss() { isPresented = false }
+
+    /// 读一次网页里的播放器 DOM 状态（设置页「刷新网页状态」用）。
+    func probe() {
+        guard let host = webView?.url?.host, host.contains("spotify.com") else {
+            statusLine = "网页还没打开 open.spotify.com"
+            return
+        }
+        evaluate("window.__codaSpotify ? window.__codaSpotify.status() : 'no-hook'", tag: "status")
+    }
 
     func reload() {
         ensureWebView()
@@ -142,6 +168,9 @@ final class SpotifyWebPlayer: NSObject, ObservableObject {
         confirmAttempts = 0
         driftTicks = 0
         driftReportedTitle = ""
+        pendingCommand = nil
+        skipRetries = 0
+        log("播放请求 \(title)")
         let onSameTrack = webView?.url?.path.hasSuffix("/track/\(trackID)") == true
         if onSameTrack {
             evaluate("window.__codaSpotify ? window.__codaSpotify.play() : 'no-hook'")
@@ -155,14 +184,22 @@ final class SpotifyWebPlayer: NSObject, ObservableObject {
     func pause() {
         desiredPlaying = false
         awaitingConfirmation = false
-        evaluate("window.__codaSpotify ? window.__codaSpotify.pause() : 'no-hook'")
+        skipRetries = 0
+        pendingCommand = false
+        commandRetries = 6
+        log("暂停指令")
+        evaluate("window.__codaSpotify ? window.__codaSpotify.pause() : 'no-hook'", tag: "pause")
     }
 
     func resume() {
         desiredPlaying = true
         awaitingConfirmation = false
+        skipRetries = 0
+        pendingCommand = true
+        commandRetries = 6
         activateAudioSession()
-        evaluate("window.__codaSpotify ? window.__codaSpotify.play() : 'no-hook'")
+        log("继续指令")
+        evaluate("window.__codaSpotify ? window.__codaSpotify.play() : 'no-hook'", tag: "play")
     }
 
     /// 离开 Spotify 这一路（切到原生引擎的其他平台）时停下网页的声音。
@@ -170,7 +207,9 @@ final class SpotifyWebPlayer: NSObject, ObservableObject {
         requestedTrackID = nil
         desiredPlaying = false
         awaitingConfirmation = false
-        evaluate("window.__codaSpotify ? window.__codaSpotify.pause() : 'no-hook'")
+        pendingCommand = nil
+        skipRetries = 0
+        evaluate("window.__codaSpotify ? window.__codaSpotify.pause() : 'no-hook'", tag: "stop")
     }
 
     /// 网页自己开始播的歌（不是从 Coda 曲目点进来的）：不重新加载页面，
@@ -183,19 +222,29 @@ final class SpotifyWebPlayer: NSObject, ObservableObject {
         confirmAttempts = 0
         driftTicks = 0
         driftReportedTitle = ""
+        pendingCommand = nil
+        skipRetries = 0
     }
 
     /// 接管模式下 Coda 的「下一首/上一首」直接点网页播放器自己的切歌按钮。
     func skipForward() {
         desiredPlaying = true
         driftReportedTitle = ""
-        evaluate("window.__codaSpotify ? window.__codaSpotify.skipForward() : 'no-hook'")
+        pendingCommand = nil
+        skipRetries = 3
+        skipScript = "next"
+        log("下一首指令")
+        evaluate("window.__codaSpotify ? window.__codaSpotify.skipForward() : 'no-hook'", tag: "next")
     }
 
     func skipPrevious() {
         desiredPlaying = true
         driftReportedTitle = ""
-        evaluate("window.__codaSpotify ? window.__codaSpotify.skipPrevious() : 'no-hook'")
+        pendingCommand = nil
+        skipRetries = 3
+        skipScript = "prev"
+        log("上一首指令")
+        evaluate("window.__codaSpotify ? window.__codaSpotify.skipPrevious() : 'no-hook'", tag: "prev")
     }
 
     private func activateAudioSession() {
@@ -213,7 +262,7 @@ final class SpotifyWebPlayer: NSObject, ObservableObject {
         }
         guard requestedTrackID != nil else { return }
         if awaitingConfirmation {
-            if state.playbackState == "playing",
+            if Self.webIsPlaying(state),
                Self.titleMatches(state.title, requestedTitle: requestedTitle) {
                 awaitingConfirmation = false
                 confirmAttempts = 0
@@ -223,13 +272,46 @@ final class SpotifyWebPlayer: NSObject, ObservableObject {
             confirmAttempts += 1
             // 每 3 秒点一次：播放按钮可能要等页面渲染出来，也避免连点把播放又切成暂停。
             if confirmAttempts % 3 == 1 {
-                evaluate("window.__codaSpotify ? window.__codaSpotify.play() : 'no-hook'")
+                evaluate("window.__codaSpotify ? window.__codaSpotify.play() : 'no-hook'", tag: "play")
             }
             return
         }
+        let playing = Self.webIsPlaying(state)
+        // Coda 发出的暂停/继续还没在网页上生效：重试点击，最多 6 次。
+        if let want = pendingCommand {
+            if playing == want {
+                pendingCommand = nil
+                commandRetries = 0
+            } else if commandRetries > 0 {
+                commandRetries -= 1
+                if want {
+                    evaluate("window.__codaSpotify ? window.__codaSpotify.play() : 'no-hook'", tag: "play")
+                } else {
+                    evaluate("window.__codaSpotify ? window.__codaSpotify.pause() : 'no-hook'", tag: "pause")
+                }
+                return
+            } else {
+                pendingCommand = nil
+                log("指令未生效：网页仍为 \(playing ? "播放" : "暂停")")
+            }
+        }
+        // 上一首/下一首点过之后歌名还没变：再点一次按钮。
+        if skipRetries > 0 {
+            if !Self.titleMatches(state.title, requestedTitle: requestedTitle) {
+                skipRetries = 0
+            } else {
+                skipRetries -= 1
+                if skipRetries > 0 {
+                    let script = skipScript == "prev"
+                        ? "window.__codaSpotify.skipPrevious()"
+                        : "window.__codaSpotify.skipForward()"
+                    evaluate("window.__codaSpotify ? \(script) : 'no-hook'", tag: skipScript)
+                }
+                return
+            }
+        }
         // 网页自己切到了别的歌（当前这首播完，Spotify 自动续播）。
         // 明确的短时长（小于 60 秒）多半是广告或插播，不当作切歌；读不到时长（0）时不过滤。
-        let playing = state.playbackState == "playing" && !state.paused
         if playing, !state.title.isEmpty, state.duration == 0 || state.duration >= 60,
            state.title != driftReportedTitle,
            !Self.titleMatches(state.title, requestedTitle: requestedTitle) {
@@ -260,7 +342,7 @@ final class SpotifyWebPlayer: NSObject, ObservableObject {
         }
     }
 
-    private func evaluate(_ script: String) {
+    private func evaluate(_ script: String, tag: String = "js") {
         webView?.evaluateJavaScript(script) { [weak self] result, error in
             let text: String
             if let error {
@@ -268,9 +350,24 @@ final class SpotifyWebPlayer: NSObject, ObservableObject {
             } else {
                 text = (result as? String) ?? "\(result ?? "nil")"
             }
-            Task { @MainActor in self?.lastAction = text }
+            Task { @MainActor in
+                self?.lastAction = text
+                self?.log("\(tag) → \(text)")
+            }
         }
     }
+
+    private func log(_ line: String) {
+        let formatter = SpotifyWebPlayer.timeFormatter
+        eventLog.append("\(formatter.string(from: Date())) \(line)")
+        if eventLog.count > 14 { eventLog.removeFirst(eventLog.count - 14) }
+    }
+
+    private static let timeFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm:ss"
+        return formatter
+    }()
 
     private func handleMessage(_ text: String) {
         guard let data = text.data(using: .utf8),
@@ -286,9 +383,13 @@ final class SpotifyWebPlayer: NSObject, ObservableObject {
         next.paused = (object["paused"] as? Bool) ?? true
         next.url = object["url"] as? String ?? ""
         guard next != state else { return }
+        let prevState = state.playbackState, prevTitle = state.title
         state = next
         updateStatusLine(next)
-        if awaitingConfirmation, next.playbackState == "playing",
+        if next.playbackState != prevState || next.title != prevTitle {
+            log("网页 \(next.playbackState) paused=\(next.paused)「\(next.title)」")
+        }
+        if awaitingConfirmation, Self.webIsPlaying(next),
            Self.titleMatches(next.title, requestedTitle: requestedTitle) {
             awaitingConfirmation = false
             confirmAttempts = 0
@@ -425,31 +526,30 @@ extension SpotifyWebPlayer {
         document.querySelectorAll('button, [role="button"]').forEach(function(b){ if (visible(b)) out.push(b); });
         return out;
       }
-      function findToggle(wantPause){
-        var t = document.querySelector('[data-testid="control-button-playpause"]');
-        if (visible(t)) return t;
-        var re = wantPause ? /^(pause|暂停)/i : /^(play|resume|播放|继续)/i;
-        var list = allButtons();
+      function testid(id){ return document.querySelector('[data-testid="' + id + '"]'); }
+      function audioEl(){ return document.querySelector('audio') || document.querySelector('video'); }
+      // 以 <audio> 的 paused 为准：媒体会话的 playbackState 在 WebKit 里不一定可靠。
+      function isPlaying(){
+        var a = audioEl();
+        if (a) return !a.paused && !a.ended;
+        var ms = navigator.mediaSession;
+        return !!(ms && ms.playbackState === 'playing');
+      }
+      function clickEl(el){
+        if (!el) return false;
+        try { el.click(); return true; } catch(e) { return false; }
+      }
+      function anyButton(re){
+        var list = document.querySelectorAll('button, [role="button"]');
         for (var i = 0; i < list.length; i++) {
           if (re.test(labelOf(list[i]))) return list[i];
-        }
-        return null;
-      }
-      function findPlayButton(){
-        var list = allButtons();
-        for (var i = 0; i < list.length; i++) {
-          var id = list[i].getAttribute('data-testid') || '';
-          if ((id === 'play-button' || id === 'control-button-playpause') && !/pause|暂停/i.test(labelOf(list[i]))) return list[i];
-        }
-        for (var j = 0; j < list.length; j++) {
-          if (/^(play|播放|resume|继续)/i.test(labelOf(list[j]))) return list[j];
         }
         return null;
       }
       function snapshot(){
         var ms = navigator.mediaSession;
         var m = ms && ms.metadata;
-        var a = document.querySelector('audio') || document.querySelector('video');
+        var a = audioEl();
         return {
           playbackState: (ms && ms.playbackState) || 'none',
           title: (m && m.title) || '',
@@ -463,44 +563,59 @@ extension SpotifyWebPlayer {
         };
       }
       window.__codaSpotify = {
-        play: function(){
+        status: function(){
+          var a = audioEl();
           var ms = navigator.mediaSession;
-          if (ms && ms.playbackState === 'playing') return 'already-playing';
-          var b = findPlayButton() || findToggle(false);
-          if (b) { try { b.click(); } catch(e) {} return 'clicked:' + labelOf(b); }
+          return JSON.stringify({
+            playing: isPlaying(),
+            hasAudio: !!a,
+            audioPaused: a ? a.paused : null,
+            ms: ms ? ms.playbackState : null,
+            toggle: labelOf(testid('control-button-playpause')),
+            skipFwd: !!testid('control-button-skip-forward'),
+            skipBack: !!testid('control-button-skip-back'),
+            playBtn: !!testid('play-button')
+          });
+        },
+        play: function(){
+          if (isPlaying()) return 'already-playing';
+          // 底栏播放/暂停切换键 → 曲目页的大播放键 → 兜底按「播放/继续」文案找按钮。
+          var cands = [testid('control-button-playpause'), testid('play-button'), anyButton(/^(resume|继续|play|播放)/i)];
+          for (var i = 0; i < cands.length; i++) {
+            if (cands[i] && clickEl(cands[i])) return 'clicked:' + (labelOf(cands[i]) || (cands[i].getAttribute('data-testid') || ''));
+          }
+          var a = audioEl();
+          if (a) { try { var p = a.play(); if (p && p.catch) p.catch(function(){}); return 'audio.play'; } catch(e) { return 'audio.play 失败：' + e; } }
           return 'no-button';
         },
         pause: function(){
-          var ms = navigator.mediaSession;
-          if (ms && ms.playbackState !== 'playing') return 'not-playing';
-          var b = findToggle(true);
-          if (b) { try { b.click(); } catch(e) {} return 'clicked:' + labelOf(b); }
-          var t = document.querySelector('[data-testid="control-button-playpause"]');
-          if (t) { try { t.click(); } catch(e) {} return 'clicked-testid'; }
+          if (!isPlaying()) return 'already-paused';
+          // 真正的暂停键（aria-label=Pause）→ 底栏 play/pause 切换键 → 直接暂停 <audio>。
+          var p = anyButton(/^(pause|暂停)/i);
+          if (p && clickEl(p)) return 'clicked:' + labelOf(p);
+          var t = testid('control-button-playpause');
+          if (t && clickEl(t)) return 'clicked-testid:' + labelOf(t);
+          var a = audioEl();
+          if (a) { try { a.pause(); return 'audio.paused'; } catch(e) {} }
           return 'no-button';
         },
         skipForward: function(){
-          var b = document.querySelector('[data-testid="control-button-skip-forward"]');
-          if (visible(b)) { try { b.click(); } catch(e) {} return 'clicked-forward'; }
-          var list = allButtons();
-          for (var i = 0; i < list.length; i++) {
-            if (/^(next|skip|下一首|跳到下一首)/i.test(labelOf(list[i]))) { try { list[i].click(); } catch(e) {} return 'clicked:' + labelOf(list[i]); }
-          }
+          var el = testid('control-button-skip-forward') || anyButton(/^(next|skip|下一首|跳到下一首)/i);
+          if (el && clickEl(el)) return 'clicked:' + (labelOf(el) || 'testid');
           return 'no-button';
         },
         skipPrevious: function(){
-          var b = document.querySelector('[data-testid="control-button-skip-back"]');
-          if (visible(b)) { try { b.click(); } catch(e) {} return 'clicked-back'; }
-          var list = allButtons();
-          for (var i = 0; i < list.length; i++) {
-            if (/^(previous|上一首|跳到上一首)/i.test(labelOf(list[i]))) { try { list[i].click(); } catch(e) {} return 'clicked:' + labelOf(list[i]); }
-          }
+          var el = testid('control-button-skip-back') || anyButton(/^(previous|上一首|跳到上一首)/i);
+          if (el && clickEl(el)) return 'clicked:' + (labelOf(el) || 'testid');
           return 'no-button';
         },
         buttons: function(){
-          return JSON.stringify(allButtons().map(function(b){
-            return (b.getAttribute('data-testid') || '') + '|' + labelOf(b);
-          }).slice(0, 40));
+          var list = document.querySelectorAll('button, [role="button"]');
+          var out = [];
+          for (var i = 0; i < list.length && out.length < 40; i++) {
+            out.push((list[i].getAttribute('data-testid') || '') + '|' + labelOf(list[i]));
+          }
+          return JSON.stringify(out);
         }
       };
       var lastKey = '';

@@ -160,6 +160,9 @@ final class PlayerService: ObservableObject {
     private var spotifyWebQueueDriven = false
     private var spotifyWebAdoptTitle = ""
     private var spotifyWebAdoptTask: Task<Void, Never>?
+    /// Coda 刚发出的暂停/继续指令（期望状态 + 过期时间）：在网页确认之前，网页回报的旧
+    /// 播放状态不许把播放器按钮翻回去，不然会出现「点了暂停又自己跳回播放」。
+    private var spotifyWebPending: (playing: Bool, deadline: Date)?
     @Published private(set) var source: PlaySource = .none
     private let qishuiContinuation = QishuiQueueContinuation()
     private var qishuiFeedDrained = false
@@ -606,7 +609,12 @@ final class PlayerService: ObservableObject {
             if isPlaying {
                 // Freeze decoding too, so resume can restart the hardware after
                 // the system releases our audio session.
-                if isSpotifyWebPlayback { SpotifyWebPlayer.shared.pause() } else { engine.pause() }
+                if isSpotifyWebPlayback {
+                    spotifyWebPending = (false, Date().addingTimeInterval(4))
+                    SpotifyWebPlayer.shared.pause()
+                } else {
+                    engine.pause()
+                }
                 isPlaying = false
                 NowPlayingManager.shared.updateElapsed(progress, rate: 0)
                 persistState()
@@ -618,6 +626,7 @@ final class PlayerService: ObservableObject {
             wasPlayingBeforeInterruption = false
             guard shouldResume else { return }
             if isSpotifyWebPlayback {
+                spotifyWebPending = (true, Date().addingTimeInterval(4))
                 SpotifyWebPlayer.shared.resume()
                 isPlaying = true
                 NowPlayingManager.shared.updateElapsed(progress, rate: 1)
@@ -720,6 +729,7 @@ final class PlayerService: ObservableObject {
             if isPlaying {
                 pause()
             } else {
+                spotifyWebPending = (true, Date().addingTimeInterval(4))
                 SpotifyWebPlayer.shared.resume()
                 isPlaying = true
                 NowPlayingManager.shared.updateElapsed(progress, rate: 1)
@@ -751,6 +761,7 @@ final class PlayerService: ObservableObject {
     func pause() {
         if isSpotifyWebPlayback {
             if isPlaying { RunLog.info(.playback, "暂停 Spotify 网页 \(currentTrack?.id ?? 0) at=\(Int(progress))") }
+            spotifyWebPending = (false, Date().addingTimeInterval(4))
             SpotifyWebPlayer.shared.pause()
             isPlaying = false
             AudioSpectrum.shared.reset()
@@ -817,6 +828,7 @@ final class PlayerService: ObservableObject {
         spotifyWebAwaitingConfirm = true
         spotifyWebAdoptTitle = ""
         spotifyWebAdoptTask?.cancel()
+        spotifyWebPending = nil
         AudioSpectrum.shared.reset()
         progress = 0
         duration = track.duration
@@ -828,11 +840,12 @@ final class PlayerService: ObservableObject {
 
     /// WKWebView 里的状态回报：同步播放状态、进度与时长。
     private func spotifyWebStateChanged(_ state: SpotifyWebPlayer.MediaState) {
-        let playing = state.playbackState == "playing" && !state.paused
+        let playing = SpotifyWebPlayer.webIsPlaying(state)
         let hasTitle = !state.title.isEmpty
         // 网页自己开始播的歌（在网页里点的，或播完自动续播的）：Coda 这一侧没有对应的
         // 当前曲目时，用 Spotify 插件搜同一首接管为正在播放，播放器/锁屏就有信息了。
-        if !spotifyWebQueueDriven, hasTitle, playing || state.playbackState == "paused" {
+        // 只在网页真的在出声时接管：网页被暂停留下的旧歌名，不能盖掉正在播的其他歌。
+        if !spotifyWebQueueDriven, hasTitle, playing, !(isPlaying && !isSpotifyWebPlayback) {
             let known = isSpotifyWebPlayback && currentTrack.map {
                 SpotifyWebPlayer.titleMatches(state.title, requestedTitle: $0.name)
             } == true
@@ -843,16 +856,25 @@ final class PlayerService: ObservableObject {
         guard isSpotifyWebPlayback, let track = currentTrack else { return }
         let matches = SpotifyWebPlayer.titleMatches(state.title, requestedTitle: track.name)
         if spotifyWebAwaitingConfirm {
-            if matches, state.playbackState == "playing" {
+            if matches, playing {
                 spotifyWebAwaitingConfirm = false
             }
         }
-        let webPlaying = state.playbackState == "playing" && !state.paused
-        if webPlaying != isPlaying {
+        let webPlaying = SpotifyWebPlayer.webIsPlaying(state)
+        // 指令还在路上时，网页回报的旧状态不覆盖本地已切好的按钮。
+        var syncedPlaying: Bool? = webPlaying
+        if let pending = spotifyWebPending {
+            if webPlaying == pending.playing || Date() >= pending.deadline {
+                spotifyWebPending = nil
+            } else {
+                syncedPlaying = nil
+            }
+        }
+        if let syncedPlaying, syncedPlaying != isPlaying {
             // 正在等自动点击播放时，网页可能还停在暂停态，不要先把 UI 翻成暂停。
-            if webPlaying || !spotifyWebAwaitingConfirm {
-                isPlaying = webPlaying
-                NowPlayingManager.shared.updateElapsed(progress, rate: webPlaying ? 1 : 0)
+            if syncedPlaying || !spotifyWebAwaitingConfirm {
+                isPlaying = syncedPlaying
+                NowPlayingManager.shared.updateElapsed(progress, rate: syncedPlaying ? 1 : 0)
             }
         }
         if state.duration > 0, abs(state.duration - duration) > 0.75 {
@@ -912,7 +934,8 @@ final class PlayerService: ObservableObject {
         }
         progress = state.position
         duration = track.duration > 0 ? track.duration : state.duration
-        isPlaying = state.playbackState == "playing" && !state.paused
+        spotifyWebPending = nil
+        isPlaying = SpotifyWebPlayer.webIsPlaying(state)
         lyrics = nil
         resolvedLyricsSource = nil
         lyricsSourcesWithoutLyrics = []

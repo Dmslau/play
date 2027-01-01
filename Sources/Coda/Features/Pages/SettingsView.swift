@@ -151,6 +151,26 @@ private struct SpotifyWebSettingsPage: View {
                 Text(spotify.lastAction.isEmpty ? "—" : spotify.lastAction)
                     .font(.system(.caption, design: .monospaced))
                     .foregroundStyle(.secondary)
+                Button {
+                    spotify.probe()
+                } label: {
+                    Label("刷新网页状态", systemImage: "info.circle")
+                }
+            }
+
+            Section("最近记录") {
+                if spotify.eventLog.isEmpty {
+                    Text("—")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(spotify.eventLog.indices, id: \.self) { index in
+                        Text(spotify.eventLog[index])
+                            .font(.system(.caption2, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                    }
+                }
             }
         }
         .settingsPageTitle("Spotify 网页播放")
