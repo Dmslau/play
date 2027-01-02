@@ -33,41 +33,18 @@ final class SpotifyWebPlayer: NSObject, ObservableObject {
         var url = ""
     }
 
-    /// 网页版本：桌面版有完整底栏（播放/暂停、上一首/下一首、进度条），手机版只有曲目页的播放键。
-    enum UAMode: String, CaseIterable, Identifiable {
-        case desktop
-        case mobile
-        var id: String { rawValue }
-        var title: String {
-            switch self {
-            case .desktop: return "桌面版（带底栏与进度条）"
-            case .mobile: return "手机版"
-            }
-        }
-        var userAgent: String {
-            switch self {
-            case .desktop: return SpotifyWebPlayer.desktopUA
-            case .mobile: return SpotifyWebPlayer.safariUA
-            }
-        }
-        var hiddenWidth: CGFloat { self == .desktop ? 1280 : 390 }
-        var hiddenHeight: CGFloat { self == .desktop ? 800 : 844 }
-    }
-
-    static let uaModeKey = "coda.spotifyWeb.uaMode"
-
-    /// 手机版 Safari UA：默认 WKWebView UA（无 Safari 标记）会被 Spotify 判成站内 WebView 跳
-    /// `spotify.app.link` 的「打开 App」承接页；真 Safari 的 UA 才会给网页播放器。
-    static let safariUA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.7 Mobile/15E148 Safari/604.1"
-    /// 桌面版 Safari UA：Spotify 会按桌面布局渲染出完整的播放底栏（播放键、切歌、进度条）。
+    /// 固定用桌面版 Safari UA：Spotify 按桌面布局渲染出完整底栏（播放/暂停、上一首/下一首、进度条）；
+    /// 手机版页面只有曲目页一个大播放键，既没有切歌键也没有进度条。
     static let desktopUA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Safari/605.1.15"
+    /// 收起（不展示）时网页也要保持桌面版尺寸排版，按钮才量得到尺寸、点得到。
+    static let hiddenWidth: CGFloat = 1280
+    static let hiddenHeight: CGFloat = 800
+
     private static let messageName = "spotifyWeb"
     private static let homeURL = URL(string: "https://open.spotify.com/")!
 
     /// webView 已创建：根视图只在为 true 后挂载它，避免启动时就加载网页。
     @Published private(set) var isActive = false
-    /// 当前用的网页版本（桌面版/手机版），存在 UserDefaults 里。
-    @Published private(set) var uaMode: UAMode
     /// 全屏展示网页（登录或手动操作）；关闭后网页仍在窗口里后台运行。
     @Published var isPresented = false
     @Published private(set) var state = MediaState()
@@ -113,26 +90,10 @@ final class SpotifyWebPlayer: NSObject, ObservableObject {
     /// 网页自己切到了别的歌（当前这首播完，Spotify 自动放了下一首）。
     var onTrackDrift: (() -> Void)?
 
-    private override init() {
-        uaMode = UAMode(rawValue: UserDefaults.standard.string(forKey: Self.uaModeKey) ?? "") ?? .desktop
-        super.init()
-    }
+    private override init() { super.init() }
 
-    var hiddenWidth: CGFloat { uaMode.hiddenWidth }
-    var hiddenHeight: CGFloat { uaMode.hiddenHeight }
-
-    /// 切换网页版本（桌面版/手机版），按新 UA 重新打开当前页面。
-    func setUAMode(_ mode: UAMode) {
-        guard mode != uaMode else { return }
-        uaMode = mode
-        UserDefaults.standard.set(mode.rawValue, forKey: Self.uaModeKey)
-        guard let webView else { return }
-        webView.customUserAgent = mode.userAgent
-        statusLine = mode == .desktop ? "正在以桌面版重新打开…" : "正在以手机版重新打开…"
-        log("切换网页版本 \(mode.rawValue)")
-        let target = webView.url.flatMap { $0.scheme?.hasPrefix("http") == true ? $0 : nil } ?? Self.homeURL
-        webView.load(URLRequest(url: target))
-    }
+    var hiddenWidth: CGFloat { Self.hiddenWidth }
+    var hiddenHeight: CGFloat { Self.hiddenHeight }
 
     // MARK: - Lifecycle
 
@@ -151,9 +112,9 @@ final class SpotifyWebPlayer: NSObject, ObservableObject {
         configuration.allowsInlineMediaPlayback = true
         configuration.allowsAirPlayForMediaPlayback = true
         #endif
-        let view = WKWebView(frame: CGRect(x: 0, y: 0, width: uaMode.hiddenWidth, height: uaMode.hiddenHeight),
+        let view = WKWebView(frame: CGRect(x: 0, y: 0, width: Self.hiddenWidth, height: Self.hiddenHeight),
                              configuration: configuration)
-        view.customUserAgent = uaMode.userAgent
+        view.customUserAgent = Self.desktopUA
         view.navigationDelegate = self
         view.uiDelegate = self
         #if os(iOS)

@@ -1040,8 +1040,8 @@ final class PlayerService: ObservableObject {
         RunLog.info(.playback, "跳转 \(currentTrack?.id ?? 0) \(Int(progress))s → \(Int(seconds))s")
         guard seconds.isFinite else { return }
         if isSpotifyWebPlayback {
-            guard SpotifyWebPlayer.shared.uaMode == .desktop, duration > 0 else {
-                ToastCenter.shared.show(String(localized: "Spotify 手机版网页不支持拖动进度条"))
+            guard duration > 0 else {
+                ToastCenter.shared.show(String(localized: "时长还没读到，暂时不能拖动进度条"))
                 completion?()
                 return
             }
