@@ -69,17 +69,27 @@ jobs:
       - name: Verify final file
         run: test -f "${GITHUB_WORKSPACE}/${APP_NAME}-unsigned.ipa"
 
+      # 只有 main 分支（正常发行）才发 Release；其它分支手动 dispatch 的构建
+      # 只上传构建产物（Actions Artifact），不要去动 Releases。
       - name: Publish GitHub Release
-        if: success()
+        if: success() && github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
           name: ${{ env.RELEASE_TAG }}
           files: ${{ env.APP_NAME }}-unsigned.ipa
 
-      # 没有配 BARK_KEY 就跳过，不要因此把整次构建判成失败。
+      - name: Upload IPA artifact (非 main 分支)
+        if: success() && github.ref != 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.APP_NAME }}-unsigned-ipa
+          path: ${{ env.APP_NAME }}-unsigned.ipa
+          retention-days: 14
+
+      # 没有配 BARK_KEY 就跳过，不要因此把整次构建判成失败。同样只在 normal main 构建时通知。
       - name: Bark notification
-        if: always() && env.BARK_KEY != ''
+        if: always() && env.BARK_KEY != '' && github.ref == 'refs/heads/main'
         env:
           JOB_STATUS: ${{ job.status }}
           RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
