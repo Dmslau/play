@@ -908,13 +908,18 @@ final class PlayerService: ObservableObject {
         guard let page = try? await platform.search(keyword, kind: .songs, limit: 10, offset: 0),
               let songs = page.songs, !songs.isEmpty else { return nil }
         let artistKey = SpotifyWebPlayer.normalized(artist.split(separator: "/").first.map(String.init) ?? artist)
+        let titleKey = SpotifyWebPlayer.normalized(title)
         let titled = songs.filter { SpotifyWebPlayer.titleMatches($0.name, requestedTitle: title) }
-        if let exact = titled.first(where: { candidate in
+        var best: (track: Track, score: Int)?
+        for candidate in titled {
+            var score = 1
             let names = SpotifyWebPlayer.normalized(candidate.artistNames)
-            return !artistKey.isEmpty && names.contains(artistKey)
-        }) { return exact }
-        if let first = titled.first { return first }
-        // 标题对不上时，退一步按「歌手 + 专辑」都沾边选，别把别的歌认成这首。
+            if !artistKey.isEmpty, names.contains(artistKey) { score += 2 }
+            if !titleKey.isEmpty, SpotifyWebPlayer.normalized(candidate.name) == titleKey { score += 2 }
+            if best == nil || score > best!.score { best = (candidate, score) }
+        }
+        // 至少艺人（歌手）对得上、或标题完全一致才认；宁可不认，也别把别的歌认成这首。
+        if let best, best.score >= 3 { return best.track }
         return nil
     }
 
@@ -948,7 +953,7 @@ final class PlayerService: ObservableObject {
         NowPlayingManager.shared.updateMetadata(for: track, duration: duration)
         NowPlayingManager.shared.updateElapsed(state.position, rate: isPlaying ? 1 : 0)
         if let id = track.platformSong?.platformHandle, !id.isEmpty {
-            SpotifyWebPlayer.shared.adopt(trackID: id, title: track.name)
+            SpotifyWebPlayer.shared.adopt(trackID: id, title: track.name, observedTitle: state.title)
         }
         NowPlayingManager.shared.refreshLikeState()
         persistState()

@@ -87,12 +87,17 @@ final class SpotifyWebPlayer: NSObject, ObservableObject {
     private var confirmAttempts = 0
     private var driftTicks = 0
     private var driftReportedTitle = ""
-    /// 从 Coda 发出的「暂停/继续」指令还在等网页确认：期望的状态 + 剩余重试次数。
+    /// 接管时网页实际报的歌名（插件歌名可能带后缀差异）：切歌检测拿它比，避免误判来回重认。
+    private var adoptedWebTitle: String?
+    /// 从 Coda 发出的「暂停/继续」指令还在等网页确认：期望的状态、下次重试时间、剩余重试次数。
     private var pendingCommand: Bool?
     private var commandRetries = 0
-    /// 上一首/下一首点击后还没换歌时的剩余重试次数。
-    private var skipRetries = 0
-    private var skipScript = ""
+    private var commandDeadline = Date()
+    /// 上一首/下一首点过之后还在等网页换歌：到点歌名没变才再点一次。
+    private var skipPending = false
+    private var skipAttemptsLeft = 0
+    private var skipDeadline = Date()
+    private var skipScript = "skipForward"
     /// 先试网页内单页跳转（history.pushState）；到点还没换歌再整页加载曲目页。
     private var spaFallback: (trackID: String, deadline: Date)?
     private var tickTask: Task<Void, Never>?
@@ -225,7 +230,8 @@ final class SpotifyWebPlayer: NSObject, ObservableObject {
         driftTicks = 0
         driftReportedTitle = ""
         pendingCommand = nil
-        skipRetries = 0
+        skipPending = false
+        adoptedWebTitle = nil
         log("播放请求 \(title)")
         spaFallback = nil
         let onSameTrack = webView?.url?.path.hasSuffix("/track/\(trackID)") == true
@@ -248,9 +254,10 @@ final class SpotifyWebPlayer: NSObject, ObservableObject {
     func pause() {
         desiredPlaying = false
         awaitingConfirmation = false
-        skipRetries = 0
+        skipPending = false
         pendingCommand = false
-        commandRetries = 6
+        commandRetries = 2
+        commandDeadline = Date().addingTimeInterval(1.5)
         log("暂停指令")
         evaluate("window.__codaSpotify ? window.__codaSpotify.pause() : 'no-hook'", tag: "pause")
     }
@@ -258,9 +265,10 @@ final class SpotifyWebPlayer: NSObject, ObservableObject {
     func resume() {
         desiredPlaying = true
         awaitingConfirmation = false
-        skipRetries = 0
+        skipPending = false
         pendingCommand = true
-        commandRetries = 6
+        commandRetries = 2
+        commandDeadline = Date().addingTimeInterval(1.5)
         activateAudioSession()
         log("继续指令")
         evaluate("window.__codaSpotify ? window.__codaSpotify.play() : 'no-hook'", tag: "play")
@@ -272,23 +280,25 @@ final class SpotifyWebPlayer: NSObject, ObservableObject {
         desiredPlaying = false
         awaitingConfirmation = false
         pendingCommand = nil
-        skipRetries = 0
+        skipPending = false
+        adoptedWebTitle = nil
         spaFallback = nil
         evaluate("window.__codaSpotify ? window.__codaSpotify.pause() : 'no-hook'", tag: "stop")
     }
 
     /// 网页自己开始播的歌（不是从 Coda 曲目点进来的）：不重新加载页面，
     /// 只把它记成当前目标，好让切歌检测和暂停/继续都对上这一首。
-    func adopt(trackID: String, title: String) {
+    func adopt(trackID: String, title: String, observedTitle: String) {
         requestedTrackID = trackID
         requestedTitle = title
+        adoptedWebTitle = observedTitle
         desiredPlaying = true
         awaitingConfirmation = false
         confirmAttempts = 0
         driftTicks = 0
         driftReportedTitle = ""
         pendingCommand = nil
-        skipRetries = 0
+        skipPending = false
         spaFallback = nil
     }
 
@@ -297,8 +307,10 @@ final class SpotifyWebPlayer: NSObject, ObservableObject {
         desiredPlaying = true
         driftReportedTitle = ""
         pendingCommand = nil
-        skipRetries = 3
-        skipScript = "next"
+        skipPending = true
+        skipAttemptsLeft = 1
+        skipDeadline = Date().addingTimeInterval(3)
+        skipScript = "skipForward"
         log("下一首指令")
         evaluate("window.__codaSpotify ? window.__codaSpotify.skipForward() : 'no-hook'", tag: "next")
     }
@@ -307,8 +319,10 @@ final class SpotifyWebPlayer: NSObject, ObservableObject {
         desiredPlaying = true
         driftReportedTitle = ""
         pendingCommand = nil
-        skipRetries = 3
-        skipScript = "prev"
+        skipPending = true
+        skipAttemptsLeft = 1
+        skipDeadline = Date().addingTimeInterval(3)
+        skipScript = "skipPrevious"
         log("上一首指令")
         evaluate("window.__codaSpotify ? window.__codaSpotify.skipPrevious() : 'no-hook'", tag: "prev")
     }
@@ -350,49 +364,67 @@ final class SpotifyWebPlayer: NSObject, ObservableObject {
             confirmAttempts += 1
             // 每 3 秒点一次：播放按钮可能要等页面渲染出来，也避免连点把播放又切成暂停。
             if confirmAttempts % 3 == 1 {
-                evaluate("window.__codaSpotify ? window.__codaSpotify.play() : 'no-hook'", tag: "play")
+                let expected = adoptedWebTitle ?? requestedTitle
+                if !state.title.isEmpty, Self.titleMatches(state.title, requestedTitle: expected) {
+                    // 网页当前这首就是目标曲（只是被暂停了）：继续它。
+                    evaluate("window.__codaSpotify ? window.__codaSpotify.play() : 'no-hook'", tag: "resume")
+                } else {
+                    // 曲目页的歌还没开始：只点曲目页自己的大播放键，别点底栏的全局切换键
+                    // （底栏切换键会继续放网页里上一首，选 A 播出来是 B）。
+                    evaluate("window.__codaSpotify ? window.__codaSpotify.playPage() : 'no-hook'", tag: "playPage")
+                }
             }
             return
         }
         let playing = Self.webIsPlaying(state)
-        // Coda 发出的暂停/继续还没在网页上生效：重试点击，最多 6 次。
+        let expectedTitle = adoptedWebTitle ?? requestedTitle
+        // Coda 发出的暂停/继续还没在网页上生效：隔 2 秒再确认一次，最多重试 2 次。
+        // 点到切换键后马上又在网页上翻回去，多半是网页状态回报慢半拍，连续猛点只会来回切。
         if let want = pendingCommand {
             if playing == want {
                 pendingCommand = nil
                 commandRetries = 0
-            } else if commandRetries > 0 {
-                commandRetries -= 1
-                if want {
-                    evaluate("window.__codaSpotify ? window.__codaSpotify.play() : 'no-hook'", tag: "play")
-                } else {
-                    evaluate("window.__codaSpotify ? window.__codaSpotify.pause() : 'no-hook'", tag: "pause")
+            } else {
+                if Date() >= commandDeadline {
+                    if commandRetries > 0 {
+                        commandRetries -= 1
+                        commandDeadline = Date().addingTimeInterval(2)
+                        log("指令未生效，重试")
+                        if want {
+                            evaluate("window.__codaSpotify ? window.__codaSpotify.play() : 'no-hook'", tag: "play")
+                        } else {
+                            evaluate("window.__codaSpotify ? window.__codaSpotify.pause() : 'no-hook'", tag: "pause")
+                        }
+                    } else {
+                        pendingCommand = nil
+                        log("指令未生效，放弃（网页仍为 \(playing ? "播放" : "暂停")）")
+                    }
                 }
                 return
-            } else {
-                pendingCommand = nil
-                log("指令未生效：网页仍为 \(playing ? "播放" : "暂停")")
             }
         }
-        // 上一首/下一首点过之后歌名还没变：再点一次按钮。
-        if skipRetries > 0 {
-            if !Self.titleMatches(state.title, requestedTitle: requestedTitle) {
-                skipRetries = 0
-            } else {
-                skipRetries -= 1
-                if skipRetries > 0 {
-                    let script = skipScript == "prev"
-                        ? "window.__codaSpotify.skipPrevious()"
-                        : "window.__codaSpotify.skipForward()"
-                    evaluate("window.__codaSpotify ? \(script) : 'no-hook'", tag: skipScript)
+        // 上一首/下一首点过之后等 3 秒：歌名还没变才再点一次，避免把网页切过头。
+        if skipPending {
+            if !Self.titleMatches(state.title, requestedTitle: expectedTitle) {
+                skipPending = false
+            } else if Date() >= skipDeadline {
+                if skipAttemptsLeft > 0 {
+                    skipAttemptsLeft -= 1
+                    skipDeadline = Date().addingTimeInterval(3)
+                    log("切歌未生效，重试")
+                    evaluate("window.__codaSpotify ? window.__codaSpotify.\(skipScript)() : 'no-hook'", tag: "retry-\(skipScript)")
+                } else {
+                    skipPending = false
+                    log("切歌未生效，放弃")
                 }
-                return
             }
+            return
         }
         // 网页自己切到了别的歌（当前这首播完，Spotify 自动续播）。
         // 明确的短时长（小于 60 秒）多半是广告或插播，不当作切歌；读不到时长（0）时不过滤。
         if playing, !state.title.isEmpty, state.duration == 0 || state.duration >= 60,
            state.title != driftReportedTitle,
-           !Self.titleMatches(state.title, requestedTitle: requestedTitle) {
+           !Self.titleMatches(state.title, requestedTitle: expectedTitle) {
             driftTicks += 1
             if driftTicks >= 2 {
                 driftTicks = 0
@@ -630,6 +662,13 @@ extension SpotifyWebPlayer {
         if (typeof h !== 'function') return false;
         try { h({ action: action }); return true; } catch(e) { return false; }
       }
+      // 同一个动作 1.5 秒内只点一次：网页状态回报慢时，连点会把播放/暂停来回切。
+      var gateState = { action: '', at: 0 };
+      function gate(action, mark){
+        var now = Date.now();
+        if (mark) { gateState = { action: action, at: now }; return false; }
+        return gateState.action === action && (now - gateState.at) < 1500;
+      }
       function labelOf(el){
         if (!el) return '';
         return (el.getAttribute('aria-label') || el.getAttribute('title') || el.innerText || '').trim().slice(0, 60);
@@ -751,32 +790,54 @@ extension SpotifyWebPlayer {
             handlers: Object.keys(msHandlers).join(','),
             progressBar: !!document.querySelector('[data-testid="progress-bar"], [data-testid*="progressbar" i]'),
             progress: progressInfo(),
+            playBtnLabel: labelOf(testid('play-button')),
+            toggleLabel: labelOf(testid('control-button-playpause')),
             path: location.pathname,
             testids: ids.join(','),
             buttons: btns.join(' ; ')
           });
         },
         play: function(){
+          // 继续网页里当前这首（同曲 resume）。
           if (isPlaying()) return 'already-playing';
-          var cands = [testid('control-button-playpause'), testid('play-button'), anyButton(/^(resume|继续|play|播放)/i)];
+          if (gate('play')) return 'throttled';
+          // 文案为「播放/继续」的按钮 → 底栏播放/暂停切换键 → mediaSession play 处理函数 → <audio>。
+          var cands = [anyButton(/^(resume|继续|play|播放)/i), testid('control-button-playpause')];
           for (var i = 0; i < cands.length; i++) {
-            if (cands[i] && clickEl(cands[i])) return 'clicked:' + (labelOf(cands[i]) || (cands[i].getAttribute('data-testid') || ''));
+            if (cands[i] && clickEl(cands[i])) { gate('play', true); return 'clicked:' + (labelOf(cands[i]) || (cands[i].getAttribute('data-testid') || '')); }
           }
-          if (callMsHandler('play')) return 'handler:play';
+          if (callMsHandler('play')) { gate('play', true); return 'handler:play'; }
           var a = audioEl();
-          if (a) { try { var p = a.play(); if (p && p.catch) p.catch(function(){}); return 'audio.play'; } catch(e) { return 'audio.play 失败：' + e; } }
+          if (a) { try { var p = a.play(); if (p && p.catch) p.catch(function(){}); gate('play', true); return 'audio.play'; } catch(e) { return 'audio.play 失败：' + e; } }
+          return 'no-button';
+        },
+        playPage: function(){
+          // 播放当前曲目页这首歌：只点曲目页自己的大播放键（[data-testid="play-button"]），
+          // 不点底栏的全局切换键（那个键会继续放网页里上一首）。
+          var pb = testid('play-button');
+          if (pb) {
+            var lab = labelOf(pb);
+            if (/^(pause|暂停)/i.test(lab)) return 'page-already-playing';
+            if (gate('playPage')) return 'throttled';
+            if (clickEl(pb)) { gate('playPage', true); return 'clicked-playbtn:' + lab; }
+          }
+          if (gate('playPage')) return 'throttled';
+          if (callMsHandler('play')) { gate('playPage', true); return 'handler:play'; }
+          var a = audioEl();
+          if (a) { try { var p = a.play(); if (p && p.catch) p.catch(function(){}); gate('playPage', true); return 'audio.play'; } catch(e) {} }
           return 'no-button';
         },
         pause: function(){
           if (!isPlaying()) return 'already-paused';
-          // 带「暂停」文案的按钮 → 底栏 play/pause 切换键 → 调用 Spotify 注册的 mediaSession pause → 直接暂停 <audio>。
+          if (gate('pause')) return 'throttled';
+          // 文案为「暂停」的按钮 → mediaSession pause 处理函数（幂等，重试安全）→ 底栏切换键 → <audio>。
           var p = anyButton(/^(pause|暂停)/i);
-          if (p && clickEl(p)) return 'clicked:' + labelOf(p);
+          if (p && clickEl(p)) { gate('pause', true); return 'clicked:' + labelOf(p); }
+          if (callMsHandler('pause')) { gate('pause', true); return 'handler:pause'; }
           var t = testid('control-button-playpause');
-          if (t && clickEl(t)) return 'clicked-testid:' + labelOf(t);
-          if (callMsHandler('pause')) return 'handler:pause';
+          if (t && clickEl(t)) { gate('pause', true); return 'clicked-testid:' + labelOf(t); }
           var a = audioEl();
-          if (a) { try { a.pause(); return 'audio.paused'; } catch(e) {} }
+          if (a) { try { a.pause(); gate('pause', true); return 'audio.paused'; } catch(e) {} }
           return 'no-button';
         },
         go: function(path){
