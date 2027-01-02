@@ -666,18 +666,66 @@ extension SpotifyWebPlayer {
         }
         return null;
       }
+      // "1:23" / "1:02:03" → 秒；解析不了返回 -1。
+      function parseClock(text){
+        if (!text) return -1;
+        var m = String(text).trim().replace('-', '').match(/^(?:(\d+):)?(\d+):(\d+)$/);
+        if (!m) return -1;
+        var h = m[1] ? parseInt(m[1], 10) : 0;
+        return h * 3600 + parseInt(m[2], 10) * 60 + parseInt(m[3], 10);
+      }
+      function progressInfo(){
+        var a = audioEl();
+        if (a && isFinite(a.duration) && a.duration > 0) {
+          return { t: a.currentTime, d: a.duration, src: 'audio' };
+        }
+        // Spotify 网页的音频不在 DOM 里：进度从底栏的「已播 / 总时长」文字和进度条读。
+        var t = -1, d = -1, src = 'none';
+        var posEl = document.querySelector('[data-testid="playback-position"]');
+        var durEl = document.querySelector('[data-testid="playback-duration"]');
+        if (posEl) { var pt = parseClock(posEl.textContent); if (pt >= 0) { t = pt; src = 'position-text'; } }
+        if (durEl) { var dt = parseClock(durEl.textContent); if (dt >= 0) d = dt; }
+        var bar = document.querySelector('[data-testid="progress-bar"]')
+          || document.querySelector('[role="slider"][data-testid*="progress" i]')
+          || document.querySelector('[role="slider"][aria-label*="seek" i]');
+        if (bar) {
+          var now = parseFloat(bar.getAttribute('aria-valuenow'));
+          var max = parseFloat(bar.getAttribute('aria-valuemax'));
+          if (t < 0 && isFinite(now)) {
+            if (isFinite(max) && max > 100) {
+              t = now;
+              if (d <= 0) d = max;
+              src = 'bar-seconds';
+            } else if (isFinite(max) && max > 0 && d > 0) {
+              t = d * now / max;
+              src = 'bar-ratio';
+            }
+          }
+          if (d <= 0) {
+            var vt = bar.getAttribute('aria-valuetext') || '';
+            var parts = vt.split(/\s*(?:of|\/|／|,)\s*/i);
+            if (parts.length >= 2) {
+              var at = parseClock(parts[0]), ad = parseClock(parts[1]);
+              if (d <= 0 && ad >= 0) d = ad;
+              if (t < 0 && at >= 0) t = at;
+            }
+          }
+        }
+        return { t: t >= 0 ? t : 0, d: d >= 0 ? d : 0, src: src };
+      }
       function snapshot(){
         var ms = navigator.mediaSession;
         var m = ms && ms.metadata;
         var a = audioEl();
+        var pi = progressInfo();
         return {
           playbackState: (ms && ms.playbackState) || 'none',
           title: (m && m.title) || '',
           artist: (m && m.artist) || '',
           album: (m && m.album) || '',
           art: (m && m.artwork && m.artwork.length) ? m.artwork[m.artwork.length - 1].src : '',
-          t: (a && isFinite(a.currentTime)) ? Math.round(a.currentTime * 10) / 10 : 0,
-          d: (a && isFinite(a.duration)) ? Math.round(a.duration * 10) / 10 : 0,
+          t: Math.round(pi.t * 10) / 10,
+          d: Math.round(pi.d * 10) / 10,
           paused: a ? a.paused : !(ms && ms.playbackState === 'playing'),
           url: location.href
         };
@@ -702,6 +750,7 @@ extension SpotifyWebPlayer {
             ms: ms ? ms.playbackState : null,
             handlers: Object.keys(msHandlers).join(','),
             progressBar: !!document.querySelector('[data-testid="progress-bar"], [data-testid*="progressbar" i]'),
+            progress: progressInfo(),
             path: location.pathname,
             testids: ids.join(','),
             buttons: btns.join(' ; ')
