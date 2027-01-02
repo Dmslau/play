@@ -93,6 +93,8 @@ final class SpotifyWebPlayer: NSObject, ObservableObject {
     /// 上一首/下一首点击后还没换歌时的剩余重试次数。
     private var skipRetries = 0
     private var skipScript = ""
+    /// 先试网页内单页跳转（history.pushState）；到点还没换歌再整页加载曲目页。
+    private var spaFallback: (trackID: String, deadline: Date)?
     private var tickTask: Task<Void, Never>?
 
     /// 网页是不是真的在出声：`<audio>` 的 paused 优先，mediaSession 只在读不到音频元素时兜底。
@@ -225,13 +227,21 @@ final class SpotifyWebPlayer: NSObject, ObservableObject {
         pendingCommand = nil
         skipRetries = 0
         log("播放请求 \(title)")
+        spaFallback = nil
         let onSameTrack = webView?.url?.path.hasSuffix("/track/\(trackID)") == true
         if onSameTrack {
-            evaluate("window.__codaSpotify ? window.__codaSpotify.play() : 'no-hook'")
+            evaluate("window.__codaSpotify ? window.__codaSpotify.play() : 'no-hook'", tag: "play")
         } else {
             guard let url = URL(string: "https://open.spotify.com/track/\(trackID)") else { return }
             statusLine = "正在打开曲目页…"
-            webView?.load(URLRequest(url: url))
+            let host = webView?.url?.host ?? ""
+            if host.contains("spotify.com") {
+                // 已在播放器页面里：先走单页跳转，不整页刷新，网页播放器不用重新初始化。
+                spaFallback = (trackID, Date().addingTimeInterval(4))
+                evaluate("window.__codaSpotify ? window.__codaSpotify.go('/track/\(trackID)') : 'no-hook'", tag: "go")
+            } else {
+                webView?.load(URLRequest(url: url))
+            }
         }
     }
 
@@ -263,6 +273,7 @@ final class SpotifyWebPlayer: NSObject, ObservableObject {
         awaitingConfirmation = false
         pendingCommand = nil
         skipRetries = 0
+        spaFallback = nil
         evaluate("window.__codaSpotify ? window.__codaSpotify.pause() : 'no-hook'", tag: "stop")
     }
 
@@ -278,6 +289,7 @@ final class SpotifyWebPlayer: NSObject, ObservableObject {
         driftReportedTitle = ""
         pendingCommand = nil
         skipRetries = 0
+        spaFallback = nil
     }
 
     /// 接管模式下 Coda 的「下一首/上一首」直接点网页播放器自己的切歌按钮。
@@ -315,6 +327,18 @@ final class SpotifyWebPlayer: NSObject, ObservableObject {
             refreshLogin()
         }
         guard requestedTrackID != nil else { return }
+        if let fallback = spaFallback {
+            if Self.titleMatches(state.title, requestedTitle: requestedTitle) {
+                spaFallback = nil
+            } else if Date() >= fallback.deadline {
+                spaFallback = nil
+                if let url = URL(string: "https://open.spotify.com/track/\(fallback.trackID)") {
+                    log("单页跳转未生效，整页加载曲目")
+                    confirmAttempts = 0
+                    webView.load(URLRequest(url: url))
+                }
+            }
+        }
         if awaitingConfirmation {
             if Self.webIsPlaying(state),
                Self.titleMatches(state.title, requestedTitle: requestedTitle) {
@@ -465,6 +489,19 @@ final class SpotifyWebPlayer: NSObject, ObservableObject {
         }
     }
 
+    private func webContentTerminated() {
+        log("网页进程被系统回收，重新加载")
+        let trackURL = requestedTrackID.flatMap { URL(string: "https://open.spotify.com/track/\($0)") }
+        let lastURL = (state.url.hasPrefix("http") ? URL(string: state.url) : nil)
+        let target = trackURL ?? lastURL ?? Self.homeURL
+        spaFallback = nil
+        pendingCommand = nil
+        driftReportedTitle = ""
+        awaitingConfirmation = requestedTrackID != nil && desiredPlaying
+        confirmAttempts = 0
+        webView?.load(URLRequest(url: target))
+    }
+
     private func navigationFinished() {
         let wantsTrack = requestedTrackID != nil && desiredPlaying
         refreshLogin(showLoginIfNeeded: wantsTrack)
@@ -531,8 +568,19 @@ extension SpotifyWebPlayer: WKNavigationDelegate, WKUIDelegate, WKScriptMessageH
         return .allow
     }
 
+    nonisolated func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        let path = webView.url?.path ?? ""
+        Task { @MainActor [weak self] in self?.log("开始加载 \(path)") }
+    }
+
     nonisolated func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         Task { @MainActor [weak self] in self?.navigationFinished() }
+    }
+
+    /// 后台内存紧张时系统会回收 WKWebView 的网页进程（页面变白、声音停掉）：
+    /// 把当前曲目页重新载入，播放中的话接着点播放恢复。
+    nonisolated func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        Task { @MainActor [weak self] in self?.webContentTerminated() }
     }
 
     nonisolated func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
@@ -681,6 +729,13 @@ extension SpotifyWebPlayer {
           var a = audioEl();
           if (a) { try { a.pause(); return 'audio.paused'; } catch(e) {} }
           return 'no-button';
+        },
+        go: function(path){
+          try {
+            window.history.pushState({}, '', path);
+            window.dispatchEvent(new PopStateEvent('popstate', { state: {} }));
+            return 'pushstate:' + path;
+          } catch(e) { return 'go-error:' + e; }
         },
         seek: function(ratio){
           var bar = document.querySelector('[data-testid="progress-bar"]')
